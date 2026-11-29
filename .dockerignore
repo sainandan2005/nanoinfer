@@ -1,0 +1,14 @@
+.git
+.github
+models
+_scratch
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.venv
+venv
+bench/results/*.csv
+*.safetensors
+*.log
+.env

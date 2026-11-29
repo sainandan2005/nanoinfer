@@ -1,0 +1,421 @@
+"""The engine: one thread, one loop, one forward pass per iteration.
+
+Everything upstream of this module is a decision. This module is the decision
+*executor*: it owns the model, drives the scheduler, samples tokens, enforces
+stop conditions, updates metrics, and pushes events to whoever is listening.
+
+Why a thread instead of ``asyncio``? NumPy releases the GIL inside BLAS for the
+big matmuls, so the forward pass genuinely runs in parallel with the event loop
+that is serialising SSE responses. A dedicated engine thread also matches how
+real servers are built (a single "engine core" process/thread that owns the KV
+cache and model, with stateless frontends around it) and it keeps the scheduling
+loop free of ``await`` points, so a step can never be interrupted halfway through
+mutating KV state.
+
+Interface note: the engine knows nothing about HTTP or tokenizers. It consumes
+token ids and emits :class:`~nanoinfer.serving.request.TokenEvent` /
+``FinishEvent`` objects through a caller-supplied ``sink`` callable. That is what
+lets ``bench/`` drive it directly at full speed, with no server in the way.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+import time
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
+
+import numpy as np
+
+from ..blas import BlasThreadLimiter, default_blas_threads
+from ..cache.blocks import BlockAllocator
+from ..cache.kv_cache import KVCache
+from ..config import EngineConfig, ModelConfig
+from ..metrics import EngineMetrics
+from ..nn.model import LlamaModel
+from .request import ErrorEvent, FinishEvent, FinishReason, OutputEvent, Request, TokenEvent
+from .sampler import Sampler, SamplingParams
+from .scheduler import Scheduler
+
+logger = logging.getLogger(__name__)
+
+_DEFAULT_ENGINE_CONFIG = EngineConfig()
+
+
+class EngineError(RuntimeError):
+    """Raised by the synchronous helper API when a request fails."""
+
+
+class Engine:
+    """Owns the model, KV cache, scheduler and sampling loop."""
+
+    def __init__(
+        self,
+        model: LlamaModel,
+        config: EngineConfig | None = None,
+        *,
+        model_name: str = "",
+        seed: int | None = None,
+        metrics: EngineMetrics | None = None,
+    ) -> None:
+        self.model = model
+        self.config = config or _DEFAULT_ENGINE_CONFIG
+        self.model_name = model_name or "nanoinfer"
+        self.metrics = metrics or EngineMetrics()
+
+        self.allocator = BlockAllocator(
+            num_blocks=self.config.num_kv_blocks,
+            block_size=self.config.block_size,
+            enable_prefix_caching=self.config.enable_prefix_caching,
+        )
+        self.scheduler = Scheduler(self.config, self.allocator)
+        self.sampler = Sampler(model.config.vocab_size, seed=seed if seed is not None else self.config.seed)
+        self.eos_token_ids: frozenset[int] = frozenset(model.config.eos_token_ids)
+
+        self._lock = threading.Lock()
+        self._wakeup = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._blas_threads = (
+            self.config.blas_threads if self.config.blas_threads else default_blas_threads()
+        )
+        self._blas_limiter: BlasThreadLimiter | None = None
+        self._requests: dict[str, Request] = {}
+        self._rngs: dict[str, np.random.Generator] = {}
+        self._last_itl: dict[str, float] = {}
+        self._reported_preemptions = 0
+        self._reported_cache_hits = 0
+        self._reported_cache_tokens = 0
+        self._num_steps = 0
+        self._num_forward_tokens = 0
+        self._started_at = time.time()
+
+        self.model.kv_cache.reset()
+
+    # -- construction ---------------------------------------------------------
+    @classmethod
+    def from_pretrained(
+        cls,
+        model_dir: str | Path,
+        config: EngineConfig | None = None,
+        *,
+        dtype: str = "float32",
+        seed: int | None = None,
+        verbose: bool = True,
+        metrics: EngineMetrics | None = None,
+    ) -> Engine:
+        """Load a Hugging Face checkpoint directory into a ready engine."""
+        from ..tokenizer.bpe import Tokenizer
+        from ..weights import load_weights
+
+        model_dir = Path(model_dir)
+        model_config = ModelConfig.from_json(model_dir)
+        weights = load_weights(model_dir, model_config, dtype=dtype, verbose=verbose)
+        tensors = getattr(weights, "tensors", weights)
+        if not isinstance(tensors, Mapping):  # pragma: no cover - defensive
+            raise TypeError("load_weights must return a mapping of tensor name -> ndarray")
+
+        engine_config = config or EngineConfig()
+        kv_cache = KVCache.from_config(
+            engine_config,
+            num_kv_heads=model_config.num_key_value_heads,
+            head_dim=model_config.resolved_head_dim,
+            num_layers=model_config.num_hidden_layers,
+        )
+        model = LlamaModel(model_config, tensors, kv_cache)
+        if verbose:
+            seen: set[int] = set()
+            weight_bytes = 0
+            for array in tensors.values():
+                if id(array) not in seen:
+                    seen.add(id(array))
+                    weight_bytes += int(array.nbytes)
+            logger.info(
+                "loaded %s: %.1fM params, %.1f MiB weights, %.1f MiB KV cache",
+                model_dir.name,
+                model.num_params / 1e6,
+                weight_bytes / 2**20,
+                kv_cache.nbytes / 2**20,
+            )
+        tokenizer = Tokenizer.from_file(model_dir)
+        engine = cls(
+            model,
+            engine_config,
+            model_name=model_dir.name,
+            seed=seed,
+            metrics=metrics,
+        )
+        engine.tokenizer = tokenizer  # type: ignore[attr-defined]
+        return engine
+
+    # -- lifecycle ------------------------------------------------------------
+    def start(self) -> Engine:
+        if self._thread is not None and self._thread.is_alive():
+            return self
+        self._stop.clear()
+        # Pin BLAS threading for the lifetime of the engine: see nanoinfer/blas.py
+        # for the measurements behind this (2-7x latency on oversubscribed CPUs).
+        self._blas_limiter = BlasThreadLimiter(self._blas_threads)
+        self._blas_limiter.__enter__()
+        self._thread = threading.Thread(target=self._run, name="nanoinfer-engine", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop.set()
+        self._wakeup.set()
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+            self._thread = None
+        if self._blas_limiter is not None:
+            self._blas_limiter.__exit__(None, None, None)
+            self._blas_limiter = None
+
+    def __enter__(self) -> Engine:
+        return self.start()
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.stop()
+
+    @property
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    # -- request API ----------------------------------------------------------
+    def add_request(
+        self,
+        prompt_token_ids: list[int],
+        sampling_params: SamplingParams | None = None,
+        *,
+        request_id: str | None = None,
+        sink: Callable[[OutputEvent], None] | None = None,
+    ) -> Request:
+        params = sampling_params or SamplingParams()
+        request = Request.create(
+            prompt_token_ids,
+            params,
+            model=self.model_name,
+            request_id=request_id,
+            sink=sink,
+        )
+        if not prompt_token_ids:
+            # Tokenising to nothing is a client error, not an engine state.
+            request.fail("prompt produced zero tokens", "invalid_request_error")
+            return request
+        with self._lock:
+            self._requests[request.request_id] = request
+            self._rngs[request.request_id] = self.sampler.make_rng(params)
+            self.scheduler.add(request)
+        self._wakeup.set()
+        return request
+
+    def abort(self, request_id: str) -> bool:
+        """Cancel a request. Safe to call after it finished (returns False)."""
+        with self._lock:
+            request = self._requests.get(request_id)
+            if request is None or request.is_finished:
+                return False
+            removed = self.scheduler.abort(request_id)
+            self._rngs.pop(request_id, None)
+            if removed is not None:
+                removed.finish(FinishReason.ABORT)
+                self.metrics.record_finish(
+                    finish_reason=FinishReason.ABORT.value,
+                    num_prompt_tokens=removed.num_prompt_tokens,
+                    num_generated_tokens=removed.num_output_tokens,
+                    ttft=None,
+                    total_time=time.perf_counter() - removed.arrival_time,
+                )
+                return True
+        return False
+
+    def get_request(self, request_id: str) -> Request | None:
+        return self._requests.get(request_id)
+
+    # -- execution ------------------------------------------------------------
+    def step(self) -> bool:
+        """Run one scheduler iteration. Returns True if work was done."""
+        with self._lock:
+            scheduled = self.scheduler.schedule()
+        if scheduled is None:
+            return False
+
+        started = time.perf_counter()
+        try:
+            logits = self.model.forward(scheduled.batch)
+        except Exception as exc:  # pragma: no cover - catastrophic path
+            logger.exception("forward pass failed; failing %d request(s)", len(scheduled.requests))
+            with self._lock:
+                for request in scheduled.requests:
+                    if request in self.scheduler.running:
+                        self.scheduler.running.remove(request)
+                    request.fail(f"inference failed: {exc}")
+            return False
+        forward_seconds = time.perf_counter() - started
+        self._num_steps += 1
+        self._num_forward_tokens += scheduled.batch.num_new_tokens
+        self.metrics.record_forward(forward_seconds, scheduled.batch.num_new_tokens)
+
+        with self._lock:
+            for row, request in enumerate(scheduled.requests):
+                self._advance(request, int(scheduled.num_new_tokens[row]), logits[row])
+        return True
+
+    def _advance(self, request: Request, num_new_tokens: int, logits: np.ndarray) -> None:
+        """Account for computed tokens, and sample if the prefill is complete."""
+        if request.is_finished:
+            # Aborted by the API layer while this step's forward pass was running.
+            return
+        table = request.block_table
+        if table is None:  # pragma: no cover - invariant
+            return
+        table.num_computed_tokens += num_new_tokens
+        if request.num_computed_tokens < request.num_tokens:
+            # Mid-prefill: this row only appended KV, nothing to sample yet.
+            return
+
+        params = request.sampling_params
+        rng = self._rngs.get(request.request_id)
+        token_id = self.sampler.sample(
+            logits, params, request.output_token_ids, rng if rng is not None else np.random.default_rng()
+        )
+        try:
+            request.record_token(token_id)
+        except Exception as exc:  # OutOfMemory from block growth
+            self.scheduler.running.remove(request)
+            self._rngs.pop(request.request_id, None)
+            self._last_itl.pop(request.request_id, None)
+            request.fail(f"could not grow KV cache for generated token: {exc}")
+            return
+
+        now = time.perf_counter()
+        if request.num_output_tokens == 1:
+            if request.first_token_time is not None:
+                self._last_itl[request.request_id] = now
+        else:
+            previous = self._last_itl.get(request.request_id)
+            if previous is not None:
+                self.metrics.record_itl(now - previous)
+                self._last_itl[request.request_id] = now
+
+        reason = self._finish_reason(request, token_id)
+        if reason is not None:
+            self.scheduler.running.remove(request)
+            self._rngs.pop(request.request_id, None)
+            self._last_itl.pop(request.request_id, None)
+            request.finish(reason)
+            self.scheduler.num_finished += 1
+            self.metrics.record_finish(
+                finish_reason=reason.value,
+                num_prompt_tokens=request.num_prompt_tokens,
+                num_generated_tokens=request.num_output_tokens,
+                ttft=(
+                    None
+                    if request.first_token_time is None
+                    else request.first_token_time - request.arrival_time
+                ),
+                total_time=now - request.arrival_time,
+            )
+
+    def _finish_reason(self, request: Request, token_id: int) -> FinishReason | None:
+        params = request.sampling_params
+        if token_id in self.eos_token_ids and not params.ignore_eos:
+            return FinishReason.STOP
+        if token_id in params.stop_token_ids:
+            return FinishReason.STOP
+        if request.num_output_tokens >= params.max_tokens:
+            return FinishReason.LENGTH
+        return None
+
+    def _run(self) -> None:
+        """Engine thread: step forever, sleeping only when there is no work."""
+        last_gauge_update = 0.0
+        while not self._stop.is_set():
+            try:
+                busy = self.step()
+            except Exception:  # pragma: no cover - keep the loop alive
+                logger.exception("scheduler step failed")
+                busy = False
+            if busy:
+                self._publish_deltas()
+                if self._num_steps % 8 == 0:
+                    self._publish_gauges()
+                continue
+            self._publish_gauges()
+            self._wakeup.wait(timeout=0.002)
+            self._wakeup.clear()
+            last_gauge_update = time.perf_counter()
+        del last_gauge_update
+
+    def _publish_gauges(self) -> None:
+        stats = self.scheduler.stats()
+        self.metrics.set_gauges(
+            num_running=int(stats["num_running"]),
+            num_waiting=int(stats["num_waiting"]),
+            kv_usage=self.allocator.usage,
+        )
+
+    def _publish_deltas(self) -> None:
+        """Forward cumulative counters that live in the allocator into Prometheus."""
+        preemptions = self.scheduler.num_preemptions
+        self.metrics.record_preemptions(preemptions - self._reported_preemptions)
+        self._reported_preemptions = preemptions
+        hits = self.scheduler.num_prefix_cache_hits
+        saved = self.scheduler.prefix_cache_tokens_saved
+        self.metrics.record_prefix_cache(hits - self._reported_cache_hits, saved - self._reported_cache_tokens)
+        self._reported_cache_hits = hits
+        self._reported_cache_tokens = saved
+
+    # -- synchronous convenience API -----------------------------------------
+    def generate(
+        self,
+        prompt_token_ids: list[int],
+        sampling_params: SamplingParams | None = None,
+        *,
+        request_id: str | None = None,
+    ) -> Iterator[int]:
+        """Blocking token generator for CLIs and benchmarks. Engine must be started."""
+        events: queue.Queue[OutputEvent] = queue.Queue()
+        self.add_request(
+            prompt_token_ids, sampling_params, request_id=request_id, sink=events.put
+        )
+        while True:
+            event = events.get()
+            if isinstance(event, TokenEvent):
+                yield event.token_id
+            elif isinstance(event, FinishEvent):
+                return
+            elif isinstance(event, ErrorEvent):
+                raise EngineError(event.message)
+
+    def generate_text_result(
+        self, prompt_token_ids: list[int], sampling_params: SamplingParams | None = None
+    ) -> tuple[list[int], FinishReason, float | None]:
+        """Run one request to completion; returns (tokens, finish reason, ttft)."""
+        events: queue.Queue[OutputEvent] = queue.Queue()
+        self.add_request(prompt_token_ids, sampling_params, sink=events.put)
+        while True:
+            event = events.get()
+            if isinstance(event, FinishEvent):
+                return list(event.output_token_ids), FinishReason(event.finish_reason), event.time_to_first_token
+            if isinstance(event, ErrorEvent):
+                raise EngineError(event.message)
+
+    # -- diagnostics ----------------------------------------------------------
+    def stats(self) -> dict[str, object]:
+        scheduler_stats = self.scheduler.stats()
+        return {
+            "model": self.model_name,
+            "num_params": self.model.num_params,
+            "uptime_seconds": round(time.time() - self._started_at, 3),
+            "num_steps": self._num_steps,
+            "num_forward_tokens": self._num_forward_tokens,
+            "kv_cache_bytes": self.model.kv_cache.nbytes,
+            "kv_cache_blocks": self.model.kv_cache.num_blocks,
+            "block_size": self.model.kv_cache.block_size,
+            "blas_threads": self._blas_threads,
+            "max_model_len": self.config.max_model_len,
+            **scheduler_stats,
+        }

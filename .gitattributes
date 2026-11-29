@@ -1,0 +1,6 @@
+# Normalise line endings so the repo behaves the same on Windows and Linux.
+* text=auto eol=lf
+
+# Binary artefacts that must never be normalised.
+*.png binary
+*.safetensors binary

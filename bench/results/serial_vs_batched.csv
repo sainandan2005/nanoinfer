@@ -1,0 +1,3 @@
+name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,mode,speedup_vs_serial
+serial,1,8,32,32,256,11.144,22.97,143.6,159.0,40.3,56.5,1392.8,114,1024,serial,
+batched,8,8,32,32,256,6.771,37.81,587.9,588.0,199.4,244.2,6770.0,114,1024,continuous_batching,1.65

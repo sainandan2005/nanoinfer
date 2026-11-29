@@ -1,0 +1,57 @@
+# nanoinfer developer tasks. `make help` lists them.
+PY ?= python
+MODEL ?= smollm2-135m
+MODEL_DIR ?= models/$(MODEL)
+
+.PHONY: help install install-dev download serve generate test lint format bench plots info clean
+
+help:
+	@echo "install      install runtime dependencies (editable)"
+	@echo "install-dev  install dev dependencies (pytest, ruff)"
+	@echo "download     fetch the default checkpoint into $(MODEL_DIR)"
+	@echo "serve        run the OpenAI-compatible server on :8000"
+	@echo "generate     one-shot generation (PROMPT='...')"
+	@echo "test         run the test suite"
+	@echo "lint         ruff check"
+	@echo "format       ruff format + check --fix"
+	@echo "bench        full benchmark sweep -> bench/results + bench/plots"
+	@echo "info         show model + KV cache sizing for this machine"
+	@echo "clean        remove caches and build artefacts"
+
+install:
+	$(PY) -m pip install -e .
+
+install-dev:
+	$(PY) -m pip install -e ".[dev]"
+
+download:
+	$(PY) -m nanoinfer.cli download $(MODEL) --out models
+
+serve:
+	$(PY) -m nanoinfer.cli serve --model-dir $(MODEL_DIR)
+
+generate:
+	$(PY) -m nanoinfer.cli generate --model-dir $(MODEL_DIR) --prompt "$(PROMPT)"
+
+test:
+	$(PY) -m pytest -q
+
+lint:
+	$(PY) -m ruff check .
+
+format:
+	$(PY) -m ruff format nanoinfer tests bench
+	$(PY) -m ruff check . --fix
+
+bench:
+	$(PY) bench/run_sweep.py --model-dir $(MODEL_DIR) --repeat 3
+
+plots:
+	$(PY) bench/plot.py
+
+info:
+	$(PY) -m nanoinfer.cli info --model-dir $(MODEL_DIR)
+
+clean:
+	rm -rf build dist *.egg-info .pytest_cache .ruff_cache
+	find . -name __pycache__ -type d -prune -exec rm -rf {} +
