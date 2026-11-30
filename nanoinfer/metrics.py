@@ -113,6 +113,12 @@ class EngineMetrics:
             "Exceptions raised inside the engine step loop (should stay at 0)",
             registry=self.registry,
         )
+        self.rejected_requests_total = Counter(
+            "nanoinfer_rejected_requests_total",
+            "Requests rejected before admission, by reason (load shedding)",
+            ["reason"],
+            registry=self.registry,
+        )
 
     # -- recording ------------------------------------------------------------
     def record_finish(
@@ -155,6 +161,9 @@ class EngineMetrics:
 
     def record_scheduler_error(self) -> None:
         self.scheduler_errors_total.inc()
+
+    def record_rejection(self, reason: str) -> None:
+        self.rejected_requests_total.labels(reason=reason).inc()
 
     # -- exposition -----------------------------------------------------------
     def render(self) -> bytes:

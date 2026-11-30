@@ -1,30 +1,32 @@
-"""BLAS thread-count control.
+"""BLAS thread-count control, per inference phase.
 
 This module exists because of a measured, reproducible pathology. On a 12-vCPU
-Windows box, OpenBLAS defaults to 12 threads, and every *small* GEMM then costs
-~4 ms of thread-synchronisation overhead — regardless of how little work it does:
+Windows box, OpenBLAS defaults to 12 threads, and every *small* GEMM then pays for
+thread synchronisation it cannot amortise:
 
-    (4,576) @ (576,1536)      1 thread: 0.47 ms      12 threads: 3.81 ms
-    (32,576) @ (576,1536)     1 thread: 0.90 ms      12 threads: 4.95 ms
-    (1024,576) @ (576,1536)   1 thread: 18.7 ms      12 threads: 11.0 ms
+    (4,576) @ (576,1536)       2 threads: 0.29 ms     12 threads: 2.37 ms
+    (32,576) @ (576,1536)      2 threads: 0.42 ms     12 threads: 1.88 ms
+    (1024,576) @ (576,1536)    2 threads: 9.77 ms     12 threads: 7.43 ms
+    (2048,576) @ (576,1536)    2 threads: 17.8 ms     12 threads: 14.0 ms
 
-A transformer layer issues seven such matmuls and the model has 30 layers, so a
-decode step makes ~210 small BLAS calls: roughly 190 ms at 1 thread versus 800 ms
-at 12. End to end that was 34.2 tok/s at 2 threads against 15.9 tok/s at 12, with
-TTFT dropping from 1246 ms to 146 ms.
+A decode step issues ~210 small matmuls, so 12 threads per call made decode ~2x
+slower end to end. A prefill issues *fewer, much larger* matmuls, where the 12
+threads are finally worth it: the same workload's 1,024-token prefill gets faster,
+not slower, with more threads.
 
-The lesson generalises: BLAS parallelism pays off only when the work per call is
-large enough to amortise a barrier. For inference, the engine is already the unit
-of parallelism (continuous batching packs many sequences into one step); making
-each matmul internally parallel fights that, and on CPU adds more than it removes.
+So thread count is not one number: it is a function of how much work the forward
+pass contains. The engine picks per forward pass from the table above (raw data in
+``bench/results/microbench_blas.csv``): decode-sized batches use
+:func:`default_blas_threads` (2), prefill-sized batches use
+:func:`default_prefill_blas_threads` (up to 8). Both are overridable in
+``EngineConfig``, and ``bench/diagnostics/blas_policy.py`` measures the policy
+against a fixed thread count.
 
-So threads are capped by default, scaled to the machine, and overridable.
-
-Pros/cons of this approach:
-  + 2-7x latency improvement on oversubscribed/VM hardware with no code changes
-    to the model.
-  - The optimal count is machine-dependent; a 32-core bare-metal server with big
-    prefills would want more. Hence the override knob rather than a hard constant.
+Pros/cons:
+  + removes the decode-sized barrier tax and reclaims prefill parallelism;
+  + the decision is derived from a committed table, not a hunch;
+  - switching thread-pool limits has a small cost (paid on phase changes only);
+  - the optimum is machine-dependent, so both counts stay configurable.
 """
 
 from __future__ import annotations
@@ -40,12 +42,11 @@ except ImportError:  # pragma: no cover - fallback path
 
 
 def default_blas_threads(cpu_count: int | None = None) -> int:
-    """Pick a conservative default thread count.
+    """Threads for decode-sized forward passes (a handful of rows).
 
-    Measured end-to-end on a 12-vCPU machine serving SmolLM2-135M (48 tokens,
-    greedy): 2 threads = 37.2 tok/s / 152 ms TTFT, 3 threads = 28.2 / 175 ms,
-    6 threads = 30.7 / 178 ms, 12 threads = 15.9 / 1246 ms. Two threads won, and
-    the gap to 12 threads is 2.3x throughput and 8x TTFT.
+    Measured on a 12-vCPU machine: a (4,576)@(576,1536) matmul costs 0.29 ms with
+    2 threads and 2.37 ms with 12, and a decode step issues ~210 of them. Two
+    threads is the measured optimum for that shape on this class of machine.
 
     The model's matrices are small (hidden 576-896), so a matmul cannot amortise
     more than a couple of barriers. Machines with a different BLAS or much larger
@@ -53,6 +54,19 @@ def default_blas_threads(cpu_count: int | None = None) -> int:
     """
     cpus = cpu_count or os.cpu_count() or 1
     return max(1, min(2, cpus))
+
+
+def default_prefill_blas_threads(cpu_count: int | None = None) -> int:
+    """Threads for prefill-sized forward passes (hundreds to thousands of rows).
+
+    Measured on the same 12-vCPU box (``bench/results/microbench_blas.csv``):
+    (128,576) is 1.6x faster at 12 threads than at 2, (1024,576) 1.3x faster, and
+    (2048,576) 1.3x faster — the opposite of the decode result. Eight threads is
+    the conservative middle: it captures most of the win while leaving headroom on
+    machines where the engine thread and BLAS threads otherwise contend.
+    """
+    cpus = cpu_count or os.cpu_count() or 1
+    return max(1, min(8, cpus))
 
 
 class BlasThreadLimiter(AbstractContextManager):

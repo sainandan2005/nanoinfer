@@ -74,9 +74,17 @@ def write_rows(path: Path, rows: list[dict[str, object]]) -> None:
 
 
 # -- 1. BLAS threading -------------------------------------------------------
-def bench_blas(thread_options: tuple[int, ...] = (1, 2, 4, 6, 12)) -> list[dict[str, object]]:
+def bench_blas(
+    thread_options: tuple[int, ...] = (1, 2, 4, 6, 8, 12),
+    row_counts: tuple[int, ...] = (1, 4, 16, 32, 64, 128, 256, 512, 1024, 2048),
+) -> list[dict[str, object]]:
+    """One matmul per (threads, rows) pair: the table behind the per-phase policy.
+
+    Decode-sized matmuls (a few rows) pay thread barriers; prefill-sized ones
+    (hundreds to thousands of rows) are the opposite. One policy cannot be right
+    for both, so the engine picks per forward pass from this table.
+    """
     rng = np.random.default_rng(0)
-    row_counts = (1, 4, 32, 1024)
     cases = {
         rows: (
             rng.standard_normal((rows, 576)).astype(np.float32),

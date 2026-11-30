@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from helpers import FakeTokenizer, make_engine, tiny_config, tiny_engine_config
 
 from nanoinfer.api.app import _cut_at_stop, create_app
+from nanoinfer.serving.engine import EngineOverloaded
 
 
 @pytest.fixture()
@@ -210,3 +211,34 @@ def test_stop_buffer_never_leaks_partial_match():
     assert buffer.stopped
     assert "END" not in emitted
     assert emitted == "hello "
+
+
+# -- load shedding ------------------------------------------------------------
+def test_queue_full_returns_429_with_retry_after(monkeypatch):
+    """A full admission queue is a 429 with Retry-After, not a 500 or a hang."""
+    engine = make_engine(
+        config=tiny_config(), engine_config=tiny_engine_config(num_kv_blocks=64), seed=4
+    )
+    tokenizer = FakeTokenizer()
+    engine.tokenizer = tokenizer  # type: ignore[attr-defined]
+    app = create_app(engine, tokenizer, model_name="tiny-random")
+
+    def overloaded(*args, **kwargs):
+        raise EngineOverloaded("server at capacity: 8 waiting", retry_after=3.0)
+
+    monkeypatch.setattr(engine, "add_request", overloaded)
+    with TestClient(app) as client:
+        for stream in (False, True):
+            response = client.post(
+                "/v1/chat/completions", json=chat_payload(stream=stream)
+            )
+            assert response.status_code == 429, stream
+            assert response.headers["Retry-After"] == "3"
+            assert response.json()["error"]["type"] == "server_overloaded"
+        completion = client.post(
+            "/v1/completions", json={"model": "tiny-random", "prompt": "hi", "max_tokens": 2}
+        )
+        assert completion.status_code == 429
+        assert completion.json()["error"]["type"] == "server_overloaded"
+        # The rest of the contract still works under normal (non-overloaded) use.
+        assert client.get("/healthz").status_code == 200

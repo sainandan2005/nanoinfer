@@ -22,18 +22,29 @@ log = logging.getLogger("nanoinfer")
 
 
 def _engine_config_from_args(args: argparse.Namespace) -> EngineConfig:
-    return EngineConfig(
-        block_size=args.block_size,
-        num_kv_blocks=args.num_kv_blocks,
-        max_num_seqs=args.max_num_seqs,
-        max_num_batched_tokens=args.max_num_batched_tokens,
-        max_model_len=args.max_model_len,
-        prefill_chunk_size=args.prefill_chunk_size,
-        enable_prefix_caching=not args.no_prefix_caching,
-        enable_chunked_prefill=not args.no_chunked_prefill,
-        seed=args.seed,
-        blas_threads=getattr(args, "blas_threads", None),
-    )
+    options: dict[str, object] = {
+        "block_size": args.block_size,
+        "num_kv_blocks": args.num_kv_blocks,
+        "max_num_seqs": args.max_num_seqs,
+        "max_num_batched_tokens": args.max_num_batched_tokens,
+        "max_model_len": args.max_model_len,
+        "prefill_chunk_size": args.prefill_chunk_size,
+        "enable_prefix_caching": not args.no_prefix_caching,
+        "enable_chunked_prefill": not args.no_chunked_prefill,
+        "seed": args.seed,
+        "blas_threads": getattr(args, "blas_threads", None),
+    }
+    # Only override the measured defaults when the user actually passed a flag.
+    for attr, field in (
+        ("prefill_blas_threads", "prefill_blas_threads"),
+        ("blas_prefill_min_tokens", "blas_prefill_min_tokens"),
+        ("max_waiting_requests", "max_waiting_requests"),
+        ("overload_retry_after_s", "overload_retry_after_s"),
+    ):
+        value = getattr(args, attr, None)
+        if value is not None:
+            options[field] = value
+    return EngineConfig(**options)  # type: ignore[arg-type]
 
 
 def _add_engine_args(parser: argparse.ArgumentParser) -> None:
@@ -55,8 +66,33 @@ def _add_engine_args(parser: argparse.ArgumentParser) -> None:
         "--blas-threads",
         type=int,
         default=None,
-        help="BLAS threads per matmul (default: auto, capped — small GEMMs are slower "
-        "with many threads; see docs/performance.md)",
+        help="BLAS threads per matmul during decode (default: auto, capped — small "
+        "GEMMs are slower with many threads; see docs/performance.md)",
+    )
+    group.add_argument(
+        "--prefill-blas-threads",
+        type=int,
+        default=None,
+        help="BLAS threads for prefill-sized forward passes (default: auto, up to 8)",
+    )
+    group.add_argument(
+        "--blas-prefill-min-tokens",
+        type=int,
+        default=None,
+        help="new tokens per forward pass at which prefill threads are used (default 128)",
+    )
+    group.add_argument(
+        "--max-waiting-requests",
+        type=int,
+        default=None,
+        help="bounded admission queue; beyond it the server answers 429 (default 64, "
+        "0 disables the bound)",
+    )
+    group.add_argument(
+        "--overload-retry-after",
+        type=float,
+        default=None,
+        help="Retry-After seconds returned with 429 responses (default 1.0)",
     )
     group.add_argument("--seed", type=int, default=None)
 

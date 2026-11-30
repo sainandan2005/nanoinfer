@@ -7,9 +7,10 @@ import re
 import threading
 import time
 
+import pytest
 from helpers import greedy_params, make_engine, tiny_config, tiny_engine_config
 
-from nanoinfer.serving.engine import EngineError
+from nanoinfer.serving.engine import EngineError, EngineOverloaded
 from nanoinfer.serving.request import ErrorEvent, FinishEvent, FinishReason, TokenEvent
 from nanoinfer.serving.sampler import SamplingParams
 
@@ -284,6 +285,60 @@ def test_ignore_eos_is_honoured(model_config, engine_config):
         assert finish.finish_reason == FinishReason.LENGTH.value
     finally:
         engine.stop()
+
+
+def test_blas_thread_policy_picks_by_forward_size():
+    """Decode-sized passes use the decode count; prefill-sized ones use prefill."""
+    engine = make_engine(start=False)
+    engine.configure_blas_threads(decode=2, prefill=7, prefill_min_tokens=128)
+    assert engine.threads_for_tokens(1) == 2
+    assert engine.threads_for_tokens(127) == 2
+    assert engine.threads_for_tokens(128) == 7
+    assert engine.threads_for_tokens(4096) == 7
+    stats = engine.stats()
+    for key in ("blas_threads_decode", "blas_threads_prefill", "blas_thread_switches"):
+        assert key in stats
+
+
+def test_engine_switches_threads_between_prefill_and_decode(model_config):
+    """A long prompt must actually trigger the prefill policy and switch back."""
+    engine_config = tiny_engine_config(
+        num_kv_blocks=128,
+        max_model_len=256,
+        max_num_batched_tokens=256,
+        prefill_chunk_size=256,
+    )
+    engine = make_engine(config=model_config, engine_config=engine_config, seed=4, start=True)
+    try:
+        engine.configure_blas_threads(decode=1, prefill=2, prefill_min_tokens=128)
+        tokens, _ = collect(engine, list(range(200)), greedy_params(max_tokens=2))
+        assert len(tokens) == 2
+        stats = engine.stats()
+        # Prefill pass (200 rows) then decode pass (1 row): at least two switches.
+        assert stats["blas_thread_switches"] >= 2
+        assert stats["blas_threads_active"] == 1
+    finally:
+        engine.stop()
+
+
+def test_queue_full_sheds_load_with_retry_hint():
+    """Overload is a rejection, not an unbounded queue and a later surprise."""
+    engine = make_engine(start=False)
+    engine.config.max_waiting_requests = 2
+    engine.config.overload_retry_after_s = 3.0
+    engine.add_request([1, 2, 3], greedy_params(max_tokens=1))
+    engine.add_request([4, 5, 6], greedy_params(max_tokens=1))
+    with pytest.raises(EngineOverloaded) as info:
+        engine.add_request([7, 8, 9], greedy_params(max_tokens=1))
+    assert info.value.retry_after == 3.0
+    assert "max_waiting_requests=2" in str(info.value)
+    assert engine.stats()["num_rejected"] == 1
+
+    # 0 disables the bound, which is the pre-fix behaviour (useful in tests, not
+    # recommended for a server).
+    engine.config.max_waiting_requests = 0
+    engine.add_request([7, 8, 9], greedy_params(max_tokens=1))
+    assert engine.stats()["num_rejected"] == 1
 
 
 def test_scheduler_errors_are_counted_not_hidden():

@@ -34,7 +34,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi import Request as HttpRequest
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from ..serving.engine import Engine, EngineError
+from ..serving.engine import Engine, EngineError, EngineOverloaded
 from ..serving.request import ErrorEvent, FinishEvent, OutputEvent, TokenEvent
 from ..serving.sampler import SamplingParams
 from ..tokenizer import IncrementalDetokenizer, TemplateError
@@ -173,6 +173,20 @@ def _chunk(
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def _overloaded_response(exc: EngineOverloaded) -> HTTPException:
+    """429 + Retry-After when the admission queue is full (load shedding).
+
+    A capacity-exhausted server should tell the client to back off; answering 500
+    or accepting the request into an unbounded queue both hide the overload.
+    """
+    retry_after = max(1, int(round(float(exc.retry_after))))
+    return HTTPException(
+        status_code=429,
+        detail={"message": str(exc), "type": "server_overloaded"},
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
 def create_app(
     engine: Engine,
     tokenizer: Any = None,
@@ -222,7 +236,12 @@ def create_app(
         body = (
             ErrorBody(**detail) if isinstance(detail, dict) else ErrorBody(message=str(detail))
         )
-        return JSONResponse(status_code=exc.status_code, content=ErrorResponse(error=body).model_dump())
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=ErrorResponse(error=body).model_dump(),
+            # Forward headers so 429 keeps its Retry-After hint.
+            headers=getattr(exc, "headers", None),
+        )
 
     # -- discovery ------------------------------------------------------------
     @app.get("/healthz")
@@ -291,12 +310,15 @@ def create_app(
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[OutputEvent] = asyncio.Queue()
-        request = engine.add_request(
-            prompt_ids,
-            params,
-            request_id=completion_id,
-            sink=lambda event: loop.call_soon_threadsafe(queue.put_nowait, event),
-        )
+        try:
+            request = engine.add_request(
+                prompt_ids,
+                params,
+                request_id=completion_id,
+                sink=lambda event: loop.call_soon_threadsafe(queue.put_nowait, event),
+            )
+        except EngineOverloaded as exc:
+            raise _overloaded_response(exc) from exc
         if request.is_finished and request.error:
             raise HTTPException(
                 status_code=400,
@@ -370,6 +392,8 @@ def create_app(
             tokens, finish_reason, _ttft = await asyncio.to_thread(
                 engine.generate_text_result, prompt_ids, params
             )
+        except EngineOverloaded as exc:
+            raise _overloaded_response(exc) from exc
         except EngineError as exc:
             # Client-caused failures (context overflow, unservable prompt) are 4xx.
             raise HTTPException(
@@ -430,12 +454,15 @@ def create_app(
         if payload.stream:
             loop = asyncio.get_running_loop()
             queue: asyncio.Queue[OutputEvent] = asyncio.Queue()
-            request = engine.add_request(
-                prompt_ids,
-                params,
-                request_id=completion_id,
-                sink=lambda event: loop.call_soon_threadsafe(queue.put_nowait, event),
-            )
+            try:
+                request = engine.add_request(
+                    prompt_ids,
+                    params,
+                    request_id=completion_id,
+                    sink=lambda event: loop.call_soon_threadsafe(queue.put_nowait, event),
+                )
+            except EngineOverloaded as exc:
+                raise _overloaded_response(exc) from exc
 
             async def text_stream() -> AsyncIterator[str]:
                 detokenizer = IncrementalDetokenizer(tokenizer)
@@ -494,6 +521,8 @@ def create_app(
 
         try:
             tokens, finish_reason, _ = await asyncio.to_thread(engine.generate_text_result, prompt_ids, params)
+        except EngineOverloaded as exc:
+            raise _overloaded_response(exc) from exc
         except EngineError as exc:
             # Client-caused failures (context overflow, unservable prompt) are 4xx.
             raise HTTPException(

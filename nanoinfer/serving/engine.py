@@ -29,7 +29,11 @@ from pathlib import Path
 
 import numpy as np
 
-from ..blas import BlasThreadLimiter, default_blas_threads
+from ..blas import (
+    BlasThreadLimiter,
+    default_blas_threads,
+    default_prefill_blas_threads,
+)
 from ..cache.blocks import BlockAllocator
 from ..cache.kv_cache import KVCache
 from ..config import EngineConfig, ModelConfig
@@ -46,6 +50,19 @@ _DEFAULT_ENGINE_CONFIG = EngineConfig()
 
 class EngineError(RuntimeError):
     """Raised by the synchronous helper API when a request fails."""
+
+
+class EngineOverloaded(EngineError):
+    """Raised when the admission queue is full; the client should retry later.
+
+    This is deliberately an exception rather than a silently-failed request: the
+    API layer turns it into a 429 with ``Retry-After``, so a client can back off
+    instead of receiving a request id that will never make progress.
+    """
+
+    def __init__(self, message: str, *, retry_after: float = 1.0) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class Engine:
@@ -81,7 +98,14 @@ class Engine:
         self._blas_threads = (
             self.config.blas_threads if self.config.blas_threads else default_blas_threads()
         )
+        self._prefill_blas_threads = (
+            self.config.prefill_blas_threads
+            if self.config.prefill_blas_threads
+            else default_prefill_blas_threads()
+        )
         self._blas_limiter: BlasThreadLimiter | None = None
+        self._active_blas_threads: int | None = None
+        self._blas_thread_switches = 0
         self._requests: dict[str, Request] = {}
         self._rngs: dict[str, np.random.Generator] = {}
         self._last_itl: dict[str, float] = {}
@@ -94,6 +118,7 @@ class Engine:
         # a spinning engine with no health signal is worse than a loud failure.
         self._scheduler_errors = 0
         self._last_scheduler_error: str | None = None
+        self._num_rejected = 0
         self._started_at = time.time()
 
         self.model.kv_cache.reset()
@@ -159,10 +184,10 @@ class Engine:
         if self._thread is not None and self._thread.is_alive():
             return self
         self._stop.clear()
-        # Pin BLAS threading for the lifetime of the engine: see nanoinfer/blas.py
-        # for the measurements behind this (2-7x latency on oversubscribed CPUs).
-        self._blas_limiter = BlasThreadLimiter(self._blas_threads)
-        self._blas_limiter.__enter__()
+        # BLAS thread count is chosen per forward pass, not for the process
+        # lifetime: decode-sized matmuls want few threads, prefill-sized ones want
+        # more. See nanoinfer/blas.py for the measurements.
+        self._active_blas_threads = None
         self._thread = threading.Thread(target=self._run, name="nanoinfer-engine", daemon=True)
         self._thread.start()
         return self
@@ -173,9 +198,7 @@ class Engine:
         if self._thread is not None:
             self._thread.join(timeout=timeout)
             self._thread = None
-        if self._blas_limiter is not None:
-            self._blas_limiter.__exit__(None, None, None)
-            self._blas_limiter = None
+        self._release_blas_limiter()
 
     def __enter__(self) -> Engine:
         return self.start()
@@ -186,6 +209,53 @@ class Engine:
     @property
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
+
+    # -- BLAS threading -------------------------------------------------------
+    def threads_for_tokens(self, num_new_tokens: int) -> int:
+        """Thread count for a forward pass carrying ``num_new_tokens`` new tokens.
+
+        Decode-sized batches (a few rows) use the decode count; prefill-sized ones
+        cross into the regime where parallel matmuls pay off. The threshold is a
+        config field rather than a hard constant because it is machine-dependent.
+        """
+        if num_new_tokens >= self.config.blas_prefill_min_tokens:
+            return self._prefill_blas_threads
+        return self._blas_threads
+
+    def _set_blas_threads(self, threads: int) -> None:
+        """Apply a BLAS thread count, paying the switch cost only on phase changes."""
+        if threads == self._active_blas_threads:
+            return
+        self._release_blas_limiter()
+        limiter = BlasThreadLimiter(threads)
+        limiter.__enter__()
+        self._blas_limiter = limiter
+        self._active_blas_threads = limiter.requested
+        self._blas_thread_switches += 1
+
+    def _release_blas_limiter(self) -> None:
+        if self._blas_limiter is not None:
+            self._blas_limiter.__exit__(None, None, None)
+            self._blas_limiter = None
+        self._active_blas_threads = None
+
+    def configure_blas_threads(
+        self,
+        *,
+        decode: int | None = None,
+        prefill: int | None = None,
+        prefill_min_tokens: int | None = None,
+    ) -> None:
+        """Change the per-phase BLAS policy at runtime (used by diagnostics/tests)."""
+        if decode is not None:
+            self._blas_threads = max(1, int(decode))
+        if prefill is not None:
+            self._prefill_blas_threads = max(1, int(prefill))
+        if prefill_min_tokens is not None:
+            self.config.blas_prefill_min_tokens = int(prefill_min_tokens)
+        # Force the next forward pass to re-apply, so a benchmark measuring the
+        # new policy does not inherit the previous one.
+        self._release_blas_limiter()
 
     # -- request API ----------------------------------------------------------
     def add_request(
@@ -209,6 +279,20 @@ class Engine:
             request.fail("prompt produced zero tokens", "invalid_request_error")
             return request
         with self._lock:
+            limit = self.config.max_waiting_requests
+            waiting = len(self.scheduler.waiting)
+            if limit > 0 and waiting >= limit:
+                # Load shedding: a server that accepts an unbounded queue is not
+                # tolerating overload, it is deferring the failure -- and every
+                # queued request holds a client connection while it waits.
+                self._num_rejected += 1
+                self.metrics.record_rejection("queue_full")
+                raise EngineOverloaded(
+                    f"server at capacity: {waiting} request(s) waiting "
+                    f"(max_waiting_requests={limit}); retry after "
+                    f"{self.config.overload_retry_after_s:g}s",
+                    retry_after=self.config.overload_retry_after_s,
+                )
             self._requests[request.request_id] = request
             self._rngs[request.request_id] = self.sampler.make_rng(params)
             self.scheduler.add(request)
@@ -246,6 +330,7 @@ class Engine:
         if scheduled is None:
             return False
 
+        self._set_blas_threads(self.threads_for_tokens(int(scheduled.batch.input_ids.shape[0])))
         started = time.perf_counter()
         try:
             logits = self.model.forward(scheduled.batch)
@@ -432,6 +517,13 @@ class Engine:
             "kv_cache_blocks": self.model.kv_cache.num_blocks,
             "block_size": self.model.kv_cache.block_size,
             "blas_threads": self._blas_threads,
+            "blas_threads_decode": self._blas_threads,
+            "blas_threads_prefill": self._prefill_blas_threads,
+            "blas_threads_active": self._active_blas_threads,
+            "blas_prefill_min_tokens": self.config.blas_prefill_min_tokens,
+            "blas_thread_switches": self._blas_thread_switches,
+            "max_waiting_requests": self.config.max_waiting_requests,
+            "num_rejected": self._num_rejected,
             "max_model_len": self.config.max_model_len,
             **scheduler_stats,
         }

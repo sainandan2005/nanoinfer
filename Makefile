@@ -3,7 +3,7 @@ PY ?= python
 MODEL ?= smollm2-135m
 MODEL_DIR ?= models/$(MODEL)
 
-.PHONY: help install install-dev download serve generate test lint format bench plots info parity clean
+.PHONY: help install install-dev download serve generate test lint format bench plots info parity policy quantize clean
 
 help:
 	@echo "install      install runtime dependencies (editable)"
@@ -17,6 +17,8 @@ help:
 	@echo "bench        full benchmark sweep -> bench/results + bench/plots"
 	@echo "plots        regenerate plots from the committed CSVs"
 	@echo "parity       compare the tokenizer against the reference implementation"
+	@echo "policy       A/B the per-phase BLAS thread policy"
+	@echo "quantize     measure int8 weight-only accuracy and CPU speed"
 	@echo "info         show model + KV cache sizing for this machine"
 	@echo "clean        remove caches and build artefacts"
 
@@ -51,9 +53,17 @@ bench:
 plots:
 	$(PY) bench/plot.py
 
+PARITY_MAX ?= 0
+
 parity:
 	$(PY) bench/diagnostics/tokenizer_parity.py \
-		--tokenizer-json $(MODEL_DIR)/tokenizer.json --max-mismatches 1
+		--tokenizer-json $(MODEL_DIR)/tokenizer.json --max-mismatches $(PARITY_MAX)
+
+policy:
+	$(PY) bench/diagnostics/blas_policy.py --model-dir $(MODEL_DIR)
+
+quantize:
+	$(PY) bench/diagnostics/quantization.py --model-dir $(MODEL_DIR)
 
 info:
 	$(PY) -m nanoinfer.cli info --model-dir $(MODEL_DIR)

@@ -208,16 +208,36 @@ class EngineConfig:
     stream so results are reproducible regardless of arrival order."""
 
     blas_threads: int | None = None
-    """Threads each BLAS call may use. ``None`` picks a conservative default
-    (see :mod:`nanoinfer.blas`).
+    """Threads each BLAS call may use during *decode*. ``None`` picks a measured
+    conservative default (see :mod:`nanoinfer.blas`).
 
     Small GEMMs are *slower* with many BLAS threads: on a 12-vCPU machine a
     (4,576)x(576,1536) matmul takes 0.29 ms with 2 threads and 2.37 ms with 12,
-    and a decode step issues ~210 of them. The trade-off cuts both ways: a
-    *prefill*-sized (1024,576)x(576,1536) matmul is 1.8x faster with 12 threads,
-    so this single policy costs long-prompt prefill time. Raw data in
-    ``bench/results/microbench_blas.csv``. The engine is the unit of parallelism;
-    per-call thread fan-out mostly adds barriers during decode."""
+    and a decode step issues ~210 of them. Prefill-sized matmuls are the mirror
+    image (see ``prefill_blas_threads``), which is why the engine switches thread
+    count per phase. Raw data in ``bench/results/microbench_blas.csv``."""
+
+    prefill_blas_threads: int | None = None
+    """Threads for prefill-sized forward passes. ``None`` picks the measured
+    default (up to 8). Decode keeps using ``blas_threads``; the switch happens
+    when a forward pass carries at least ``blas_prefill_min_tokens`` new tokens.
+    """
+
+    blas_prefill_min_tokens: int = 128
+    """New tokens in one forward pass at which the engine uses prefill threads.
+
+    Below this the matmuls are decode-sized where thread barriers dominate; at
+    128 rows the measurement flips in favour of more threads (see
+    ``bench/results/microbench_blas.csv``)."""
+
+    max_waiting_requests: int = 64
+    """Bounded admission queue. ``Engine.add_request`` rejects with 429 once this
+    many requests are waiting, so an overloaded server sheds load instead of
+    accepting an unbounded queue and failing requests later. ``0`` disables the
+    bound (the old behaviour)."""
+
+    overload_retry_after_s: float = 1.0
+    """``Retry-After`` value returned with 429 responses when the queue is full."""
 
     def __post_init__(self) -> None:
         if self.block_size <= 0:
@@ -228,6 +248,10 @@ class EngineConfig:
             raise ValueError("num_kv_blocks must be positive")
         if self.max_model_len <= self.block_size:
             raise ValueError("max_model_len must exceed block_size")
+        if self.max_waiting_requests < 0:
+            raise ValueError("max_waiting_requests must be >= 0 (0 disables the bound)")
+        if self.overload_retry_after_s <= 0:
+            raise ValueError("overload_retry_after_s must be positive")
 
 
 def tiny_llama_config(**overrides: Any) -> ModelConfig:
