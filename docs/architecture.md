@@ -111,6 +111,15 @@ to hand back a sequence's *entire* prompt: the KV cache stores keys/values, not
 hidden states, so a sequence with nothing left to compute has no logits to sample
 from and would hang. It backs off one block instead.
 
+A block is published to the prefix cache only when its K/V has actually been
+written — `BlockTable.publish_computed_blocks()`, called by the engine after every
+forward pass, publishes blocks covered by `num_computed_tokens`. Publishing when
+the token *ids* fill a block is wrong because a sampled token exists one step
+before its K/V does: the last slot would still be zeros (or hold another
+sequence's data), and an adopting request skips recomputing exactly that token.
+That bug shipped once and corrupted logits on prefix hits; the regression tests
+are listed in §7.
+
 ## 4. Scheduling
 
 `Scheduler.schedule()` builds one iteration:
@@ -149,6 +158,11 @@ One thread owns the model, KV cache and scheduler. It loops
 * Requests emit events through a caller-supplied `sink` callable; the API layer
   passes one that hops onto the asyncio loop, while benchmarks pass a plain
   `queue.put`. The engine has no knowledge of HTTP or tokenizers.
+* Exceptions from a step are counted, logged, exposed through `/stats`
+  (`scheduler_errors`, `scheduler_last_error`), `/healthz` (status flips to
+  `degraded`) and `nanoinfer_scheduler_errors_total`, and the loop backs off 10 ms
+  instead of retrying a broken state at 100% CPU. A swallowed exception once let a
+  scheduler bug spin silently while requests never progressed.
 
 ## 6. API layer
 
@@ -175,11 +189,16 @@ invisible to "does it produce text?" checks:
 |---|---|---|
 | KV pool lacked a layer axis | chunked prefill/decode produced garbage; single-pass looked fine | `test_incremental_decode_matches_oneshot` |
 | prefix cache returned a whole prompt | request hung forever (0 tokens to compute) | `test_prefix_cache_never_reuses_whole_prompt` |
-| admission reserved no +1 headroom | `OutOfMemory` while appending the first sampled token | `test_preemption_under_memory_pressure_terminates` |
+| prefix block published before its K/V existed | adopting requests read zeros/stale slots; max abs logit error ~2.3 with sigma ~2.5 | `test_appending_a_token_does_not_publish_its_block`, `test_finishing_request_does_not_publish_an_uncomputed_block`, `test_prefix_adoption_is_identical_to_recomputing` |
+| admission OOM rebuilt the table from the prompt only | every later step raised "wants N tokens but only M are known"; engine retried forever | `test_admission_oom_replays_a_preempted_requests_generated_tokens` |
+| admission reserved no +1 headroom | `OutOfMemory` while appending the first sampled token | `test_decode_at_block_boundary_reserves_headroom` |
 | preempting while iterating `running` | same request queued twice and run twice | `test_preemption_under_memory_pressure_terminates` |
 | `time.monotonic()` on Windows | every latency measurement quantised to 15.6 ms | manual: TTFT showed 0.0 |
 | Qwen2 QKV bias dropped | fluent-looking gibberish | weights tests + `docs/design-decisions.md` ADR-8 |
-| BLAS thread oversubscription | 2-7x slower than necessary | `nanoinfer/blas.py` |
+| BLAS thread oversubscription | up to 8x slower per decode-sized matmul (12 threads vs 2); prefill-sized matmuls prefer the opposite | `nanoinfer/blas.py`, `bench/results/microbench_blas.csv` |
+| RoPE rotation sign flipped | passes every self-consistency test; only a reference formula catches it | `test_rope_matches_literal_reference`, `test_rope_attention_score_depends_only_on_relative_position` |
+| `ignore_eos` ignored | a real model would stop early; the tiny test config has no EOS ids | `test_ignore_eos_is_honoured` |
+| scheduler exceptions swallowed | a wedged request looked healthy on `/healthz` | `test_scheduler_errors_are_counted_not_hidden` |
 
 ## 8. What changes on a GPU
 

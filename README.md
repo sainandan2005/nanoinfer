@@ -11,7 +11,7 @@ Byte-level BPE → transformer forward pass → paged KV cache → continuous ba
 [![CI](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml/badge.svg)](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![NumPy only](https://img.shields.io/badge/engine-NumPy-013243?logo=numpy&logoColor=white)](https://numpy.org/)
-[![Tests](https://img.shields.io/badge/tests-242-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-254-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
 [Architecture](docs/architecture.md) · [Design decisions](docs/design-decisions.md) · [Performance](docs/performance.md) · [Benchmarks](bench/results)
@@ -28,8 +28,8 @@ the scheduler, the KV cache allocator, the attention kernel, the sampler and the
 tokenizer are all implemented here, so every performance decision can be explained
 from first principles and measured.
 
-It runs on a laptop with no GPU. A 135M model streams at **32 tok/s single-stream**
-and **73 tok/s at 16 concurrent requests** on 12 CPU threads — slow in absolute
+It runs on a laptop with no GPU. A 135M model streams at **38 tok/s single-stream**
+and **136 tok/s at 16 concurrent requests** on 12 CPU threads — slow in absolute
 terms, but enough to demonstrate the systems behaviour, and fast enough to hold a
 conversation.
 
@@ -37,12 +37,12 @@ conversation.
 $ nanoinfer generate --model-dir models/smollm2-135m \
     --prompt "List three benefits of continuous batching in LLM serving."
 
-Here are three benefits of continuous batching in LLM serving:
+Here are three benefits of continuous batching in a layman's terms:
 
-1. **Improved Efficiency**: By processing batches at the same time, LLM servers
-   can reduce wait times and minimize energy consumption. This is particularly
-   beneficial for large-scale applications where requests are frequent.
---- 48 tokens in 1.29s (37.2 tok/s, ttft 152 ms) ---
+1. **Improved Efficiency**: Continuous batches allow for more efficient allocation of resources, reducing waste and increasing productivity.
+2. **Reduced Production Costs**: By scheduling tasks based on demand, you can minimize idle time and prevent bottlenecks that often lead to delays or wasted resources.
+3. **Enhanced Customer Experience**: Batching allows customers to respond quickly to changes or new services, leading to higher customer satisfaction and loyalty.
+--- 103 tokens in 3.05s (33.8 tok/s, ttft 135 ms) ---
 ```
 
 That output comes from `SmolLM2-135M-Instruct` weights loaded by
@@ -55,7 +55,7 @@ That output comes from `SmolLM2-135M-Instruct` weights loaded by
 git clone https://github.com/sainandan2005/nanoinfer && cd nanoinfer
 pip install -e ".[dev]"
 
-# 258 MB download: config.json + tokenizer.json + model.safetensors
+# ~270 MB download: config.json + tokenizer.json + model.safetensors
 python -m nanoinfer.cli download smollm2-135m --out models
 
 # OpenAI-compatible server on :8000
@@ -134,56 +134,67 @@ Read [docs/architecture.md](docs/architecture.md) for the full walkthrough.
 
 ## Measured performance
 
-Reproduce with `python bench/run_sweep.py --model-dir models/smollm2-135m --repeat 3`.
-Median of 3 runs per point; raw CSV committed in [bench/results](bench/results);
-analysis and honest limits in [docs/performance.md](docs/performance.md).
+Reproduce with `python bench/run_sweep.py --model-dir models/smollm2-135m --repeat 3`
+on an idle machine. Every point is a median of 3 runs, the CSV keeps the min/max
+spread, compared arms are paired in time and every measured arm starts with a cold
+prefix cache. Raw data in [bench/results](bench/results); methodology, HTTP numbers
+and honest limits in [docs/performance.md](docs/performance.md). These are
+**in-process** engine numbers (no HTTP, no tokenizer in the loop).
 
 | | |
 |---|---|
-| Single-stream decode | **32.5 tok/s**, ITL 29 ms |
-| 16 concurrent | **73.6 tok/s** aggregate (2.3x), ITL 183 ms |
-| 8 requests, serial vs continuous batching | 11.14 s → **6.77 s (1.65x)** |
-| TTFT, 16-token prompt | **77 ms** |
-| Prefix cache (8 reqs × shared 512-token prompt) | TTFT 18.0 s → **0.97 s (18.6x)** |
-| Prefill throughput | 110–220 tok/s |
+| Single-stream decode | **41 tok/s** (38 end-to-end), ITL 24 ms |
+| 16 concurrent | **136 tok/s** aggregate (3.6x), ITL 91 ms |
+| 8 requests, serial vs continuous batching | 6.76 s → **2.65 s (2.54x)** |
+| TTFT, 16-token prompt | **64 ms** |
+| Prefix cache (8 reqs × shared 512-token prompt) | TTFT 10.98 s → **0.45 s (24.6x)** |
+| Prefill throughput | 249–426 tok/s at 16–256 tokens, 303 at 1024 |
+| Same work over HTTP, 8 clients | **92 tok/s** end-to-end |
 
 ![Throughput vs concurrency](bench/plots/throughput_vs_concurrency.svg)
 ![Serial vs continuous batching](bench/plots/serial_vs_batched.svg)
 
 Two results worth reading the analysis for:
 
-* **Concurrency 2 is slower than 1.** For ≤8 rows, per-row GEMV beats one skinny
-  GEMM (0.15 ms vs 0.39 ms for 2 rows), so the engine dispatches GEMV below that
-  threshold — which re-reads the weights per row and defers throughput gains until
-  a single GEMM can serve all rows. `_GEMV_ROW_THRESHOLD` in
-  [`nn/ops.py`](nanoinfer/nn/ops.py) is set from that measurement.
-* **Capping BLAS threads below the CPU count gave 2.3x throughput and 8x better
-  TTFT.** On a 12-vCPU box, a `(4,576)@(576,1536)` matmul costs 0.47 ms on 1 thread
-  and 3.81 ms on 12 — and a decode step makes ~210 such calls. See
-  [`blas.py`](nanoinfer/blas.py) and ADR-10.
+* **The 8 → 16 concurrency jump is a dispatch decision.** Below 4 rows, one GEMV
+  per row beats a single skinny GEMM; above it the shared weight read wins. The
+  threshold used to be 8 — justified by a noisy single-run table — which sent
+  8-concurrent decode down the slow path (137 ms/step instead of 84). Correcting
+  it to 4 moved throughput at 8 concurrent from 65 to 96 tok/s. See
+  [`nn/ops.py`](nanoinfer/nn/ops.py) and `bench/results/microbench_gemv.csv`.
+* **Capping BLAS threads is a trade-off, not a free win.** On a 12-vCPU box a
+  decode-sized `(4,576)@(576,1536)` matmul costs 0.29 ms with 2 threads and
+  2.37 ms with 12 (a decode step issues ~210 of them). But a *prefill*-sized
+  `(1024,576)@(576,1536)` is 1.8x faster with 12 threads than 2. The engine uses
+  one policy for both, so long prompts leave performance on the table — an honest
+  limitation, listed in the roadmap. See [`blas.py`](nanoinfer/blas.py) and ADR-10.
 
 ## Tests
 
-**242 tests**, all offline: a tiny randomly initialised model exercises every code
+**254 tests**, all offline: a tiny randomly initialised model exercises every code
 path, and the checkpoint tests build their own synthetic safetensors files. No
 weights download required to run the suite.
 
 ```bash
-pytest -q     # 242 passed
+pytest -q     # 254 passed
 ruff check .  # clean
 ```
 
 The suite encodes numerical invariants that a "does it produce text?" check would
 miss — chunked prefill must equal one-shot prefill, incremental decode must equal
 one-shot prefill, batching must be transparent across rows, paged attention must
-equal a naive reference, GEMV and GEMM paths must agree, and prefix caching must
-never hand a sequence its entire prompt. Every real bug found during development
-has a regression test; the table of them is in
-[docs/architecture.md §7](docs/architecture.md).
+equal a naive reference, the GEMV and GEMM dispatch paths must agree numerically,
+and prefix caching must never hand a sequence its entire prompt. A mutation-testing
+pass (inject a realistic bug, see whether anything fails) then closed three gaps:
+the RoPE rotation now checks against a literal formula instead of only itself, the
+scheduler's `+1` headroom and `ignore_eos` each have a test that fails when the
+line is deleted, and prefix adoption is compared against a cold engine token for
+token. Every real bug found during development has a regression test; the table of
+them is in [docs/architecture.md §7](docs/architecture.md).
 
 ## Design decisions
 
-Thirteen ADRs in [docs/design-decisions.md](docs/design-decisions.md), each with
+Fourteen ADRs in [docs/design-decisions.md](docs/design-decisions.md), each with
 context, alternatives and costs. Highlights:
 
 * **ADR-1** — implement in NumPy instead of wrapping PyTorch: on CPU, torch is not
@@ -194,9 +205,11 @@ context, alternatives and costs. Highlights:
   Qwen2.5 ships bias tensors while omitting `attention_bias`, because HF keeps that
   as a Python class default. Trusting the config turned a 0.5B model into fluent
   gibberish.
-* **ADR-10** — cap BLAS threads; measured table above.
+* **ADR-10** — cap BLAS threads for decode-sized matmuls; measured table above.
 * **ADR-13** — fail loudly: a prompt too big for the KV pool gets an actionable
   error naming the flag to raise, never a hung request.
+* **ADR-14** — dispatch per-row GEMV vs a single GEMM at 4 rows, from a forced-path
+  measurement; the previous threshold was one row too high.
 
 ## Supported models
 
@@ -205,12 +218,13 @@ Qwen2/2.5, Mistral, TinyLlama. Verified end to end:
 
 | Model | Params | Notes | Measured (this CPU) |
 |---|---|---|---|
-| `smollm2-135m` | 135M | default; 3:1 GQA, tied embeddings, 49k vocab | 32.5 tok/s single-stream, 73.6 at 16 concurrent |
-| `qwen2.5-0.5b` | 494M | 7:1 GQA, **QKV bias**, 152k vocab, 32k ctx | 7.6 tok/s single-stream, 24.3 at 16 concurrent |
+| `smollm2-135m` | 135M | default; 3:1 GQA, tied embeddings, 49k vocab | 41 tok/s single-stream, 136 at 16 concurrent |
+| `qwen2.5-0.5b` | 494M | 7:1 GQA, **QKV bias**, 152k vocab, 32k ctx | 15 tok/s single-stream, 40 at 16 concurrent |
 
-Qwen is 2.7× slower per token because it has 3.6× the parameters (1.9 GiB fp32 of
-weights to stream per token) and a 152k-entry output head. Both are measured, not
-estimated — see [docs/performance.md](docs/performance.md#second-model-qwen255-05b).
+Qwen is 2.7× slower per token with 3.7× the parameters (1.9 GiB fp32 of weights to
+stream per step, including a 545 MB 152k-vocab output head). Both are measured, not
+estimated — see
+[docs/performance.md](docs/performance.md#second-model-qwen255-05b).
 
 ```bash
 python -m nanoinfer.cli download qwen2.5-0.5b --out models
@@ -225,25 +239,39 @@ general rather than one hardcoded checkpoint.
 ## Limits, stated plainly
 
 * **fp32 only.** CPU BLAS only vectorises fp32/fp64, so weights are widened from
-  bf16 and decode is bandwidth-bound on ~538 MB per token. Int8 weight-only
+  bf16 and decode is bandwidth-bound on ~538 MB per step. Int8 weight-only
   quantisation is the biggest available win and would need a C kernel.
 * **CPU only.** The serving stack is device-independent, but no CUDA backend
   exists yet. [Architecture §8](docs/architecture.md) describes what would change.
+* **Long-context decode is slow by construction.** The block-table gather and
+  chunked softmax are O(context) per layer on CPU: ~232 ms/token at 8k context
+  versus ~24 ms at short context. The memory story is good; the latency story is
+  measured and disclosed (docs/performance.md).
+* **One BLAS thread policy for decode and prefill.** Capping at 2 threads is right
+  for decode-sized matmuls and ~1.8x wrong for prefill-sized ones; a per-phase
+  policy is the top CPU-side follow-up.
+* **Benchmarks are in-process by default.** The HTTP table in
+  [performance.md](docs/performance.md) bounds the server overhead; the sweep
+  itself has no HTTP, tokenizer, or detokenizer in the loop.
 * **No TLS, rate limiting or auth beyond an optional bearer token.** It is a
   reference implementation of the engine, not a production gateway.
 * **Greedy/sampling correctness is tested structurally**, not against a reference
   implementation's token-for-token output (there is no torch here to compare to).
+  The tokenizer, by contrast, *is* compared against the reference library on a
+  committed fixture (`make parity`; also runs in CI).
 
 ## Roadmap
 
 1. **Torch/CUDA backend** behind the same scheduler, paged KV and API — then the
    same benchmarks with GPU numbers, and a nanoinfer-vs-PyTorch comparison.
-2. **Int8 weight-only quantisation** with a vectorised dequant path.
-3. **Fused `gate`/`up` projection** (one matmul instead of two: ~30 fewer BLAS calls
+2. **Per-phase BLAS thread policy** — decode wants ~2 threads, prefill wants more;
+   on this box that is a measured 1.8x on long-prompt prefill.
+3. **Int8 weight-only quantisation** with a vectorised dequant path.
+4. **Fused `gate`/`up` projection** (one matmul instead of two: ~30 fewer BLAS calls
    per decode step).
-4. **Speculative decoding** (draft model + rejection sampling), which the
+5. **Speculative decoding** (draft model + rejection sampling), which the
    batch/scheduler design already accommodates.
-5. **Multi-GPU / tensor parallel** scaffolding.
+6. **Multi-GPU / tensor parallel** scaffolding.
 
 ## Project layout
 
@@ -263,14 +291,14 @@ nanoinfer/
 ├── bench/
 │   ├── run_sweep.py        # the benchmark harness behind the numbers
 │   ├── plot.py             # dependency-free SVG charts
-│   ├── diagnostics/        # engine-internals profiling
+│   ├── diagnostics/        # profile, attention cost, sampler cost, tokenizer parity
 │   ├── results/            # committed CSV + environment (SmolLM2-135M)
 │   ├── results-qwen/       # committed CSV (Qwen2.5-0.5B)
 │   └── plots/              # committed SVG
 ├── examples/               # chat CLI, HTTP load test, curl recipes
 ├── notebooks/              # Colab CPU demo (free tier, no GPU)
 ├── docs/                   # architecture, ADRs, performance analysis
-└── tests/                  # 242 tests
+└── tests/                  # 254 tests
 ```
 
 ## License

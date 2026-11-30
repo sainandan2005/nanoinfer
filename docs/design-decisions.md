@@ -61,13 +61,19 @@ block tables.
 admission, adopt blocks whose hashes match, and start prefill at the first miss.
 
 **Consequences.**
-* Measured on 8 requests sharing a 512-token preamble: TTFT 14.5 s → 1.25 s
-  (11.6x) — see `bench/results/prefix_cache.csv`.
+* Measured on 8 requests sharing a 512-token preamble, 3 paired repetitions with
+  the cache warmed by one request first: TTFT 10.98 s → 0.447 s (**24.6x**,
+  range 24.58–24.67x) on SmolLM2-135M, and 26.96 s → 1.20 s (**22.4x**) on
+  Qwen2.5-0.5B — see `bench/results/prefix_cache.csv` and
+  `bench/results-qwen/prefix_cache.csv`.
 * The chain is required for correctness: hashing a block's own tokens would let
   two different prefixes with a common suffix share KV, silently corrupting
   attention (`test_prefix_requires_matching_parent_chain`).
-* Only *full* blocks are shared, so a partially-written block is never handed to
-  another sequence.
+* Only *full blocks whose K/V has actually been computed* are shared. A sampled
+  token exists one step before its K/V does, so publishing is driven by
+  `num_computed_tokens` after a forward pass, never by the token count. Getting
+  this wrong shipped once: the last slot of the published block was still zeros
+  and adopting requests sampled from corrupted logits.
 * A sequence is never given its entire prompt from cache — the KV cache has no
   hidden states, so it would have no logits to sample from. One block is
   recomputed instead.
@@ -87,8 +93,11 @@ also monopolise a step, stalling every in-flight decode (head-of-line blocking).
 into chunks so prefill and decode share a step.
 
 **Consequences.**
-* Throughput scales with concurrency until compute-bound; measured 1 request
-  alone vs 8 concurrent in `bench/results/serial_vs_batched.csv`.
+* Throughput scales with concurrency until memory-bandwidth-bound; measured on
+  this CPU, 8 requests × 32 tokens take 6.76 s serially versus 2.65 s with
+  continuous batching (**2.54x**, paired repetitions, range 2.12–2.58x) — see
+  `bench/results/serial_vs_batched.csv`. Single-stream throughput grows from 38 to
+  136 tok/s between 1 and 16 concurrent sequences.
 * Decode latency stays flat while a long prompt is absorbed.
 * Cost: a more complex scheduler, plus the invariants in
   `docs/architecture.md` §4 that the test suite pins down.
@@ -141,10 +150,15 @@ and rescaled accumulator (the FlashAttention algebra, without the fusion).
 **Consequences.**
 * Peak attention memory is `q_len × chunk`, independent of context length, so 8k+
   contexts fit in a laptop's RAM.
-* Slightly more arithmetic than a single matmul; on CPU the extra passes are cheap
-  relative to the memory saved.
-* Reference-checked against a naive full-softmax implementation to exactly 0.0
-  difference (`test_paged_attention_matches_naive`).
+* **The time cost is O(context) per layer and was originally omitted here.** The
+  block-table gather plus the softmax passes scale with cached tokens, so long
+  context is memory-cheap and latency-expensive. Measured on one layer with
+  SmolLM2's geometry (`bench/diagnostics/attention_cost.py`, CSV committed):
+  0.036 ms/layer at 64 tokens, 0.96 ms at 1k, 3.65 ms at 4k and 7.74 ms at 8k —
+  i.e. ~232 ms per token over 30 layers at 8k, about 10x a whole short-context
+  decode step. Serving 8k contexts is possible; serving them fast is not.
+* Reference-checked against a naive full-softmax implementation to within
+  `2e-4` (`test_paged_attention_matches_naive`).
 
 ---
 
@@ -184,21 +198,29 @@ pressure, evict the oldest entry whose refcount is exactly 1 (cache-only).
 
 ---
 
-## ADR-10: Cap BLAS threads below the CPU count
+## ADR-10: Cap BLAS threads for decode-sized matmuls
 
 **Context.** On a 12-vCPU machine, OpenBLAS used 12 threads for every matmul. A
-`(4,576)@(576,1536)` product then took 3.81 ms instead of 0.47 ms, because a decode
-step issues ~210 such calls and each paid a thread barrier.
+decode step issues ~210 small products, and at 12 threads each `(4,576)@(576,1536)`
+product took 2.37 ms instead of 0.29 ms — a thread barrier a few hundred FLOPs
+cannot amortise. But the same measurement taken on *large* matmuls tells the
+opposite story: a `(1024,576)@(576,1536)` product (a long prefill) is 1.8x faster
+with 12 threads (6.19 ms) than with 2 (10.92 ms).
 
 **Decision.** Pin BLAS to a small number of threads (default 2, overridable) via
 `threadpoolctl`, and treat the *batch* as the unit of parallelism.
 
 **Consequences.**
-* 2.3x throughput and 8x better TTFT on the development machine (15.9 → 37.2 tok/s,
-  1246 → 152 ms).
+* Decode-sized matmuls get the low-thread path: measured 8.3x faster per call at
+  4 rows (0.286 vs 2.373 ms). End-to-end this was worth ~2x decode throughput.
+* **Cost, stated plainly:** one policy is used for decode *and* prefill, so long
+  prompts are ~1.8x slower than they could be on this machine. A per-phase policy
+  (2 threads for decode, more for prefill) is the top CPU-side follow-up; it is
+  not implemented because the engine enters one limiter for its lifetime.
 * The optimum is machine-dependent; the override exists because a large P-core
   server with big prefills may legitimately want more.
-* Measured trade-off table lives in `docs/performance.md`.
+* Measured table lives in `docs/performance.md`, raw data in
+  `bench/results/microbench_blas.csv`.
 
 **Rejected.** Leaving it to `OMP_NUM_THREADS` — that requires an environment
 variable *before* numpy is imported, which a library cannot guarantee. Also
@@ -217,9 +239,14 @@ respect merge ranks, handle added/special tokens atomically, render ChatML, and
 stream-detokenize without splitting UTF-8.
 
 **Consequences.**
-* Validated against the reference library: SmolLM2-Instruct ids match on 337/337
-  sample texts; Qwen2.5-Instruct on 227/228 (one miss from a Unicode numeric-class
-  approximation, documented in `nanoinfer/tokenizer/bpe.py`).
+* Validated against the reference library on a committed 464-text fixture
+  (`bench/diagnostics/parity_texts.json`): SmolLM2-Instruct ids are
+  **464/464 byte-identical**; Qwen2.5-Instruct **460/464** (four misses, all the
+  same cause: non-ASCII numeric characters such as `½`/`⅓`, from the documented
+  `\p{N} ≈ \d` approximation in `nanoinfer/tokenizer/bpe.py`). Runnable with
+  `make parity` or `bench/diagnostics/tokenizer_parity.py`, and enforced in CI
+  (SmolLM2 must be exact, Qwen may miss at most 4). The previous claim of
+  "337/337 and 227/228" had no script, fixture, or CI job behind it.
 * Encoding is pure Python and therefore slower than Rust; a per-pretoken LRU cache
   keeps 1k-character prompts in the low milliseconds.
 * No Jinja engine: Qwen's shipped template has tool/elif branches, so the caller
@@ -233,19 +260,23 @@ stream-detokenize without splitting UTF-8.
 **Context.** After the forward pass, the sampler picks one token from a 49,152-way
 (135M model) or 151,936-way (Qwen2.5) distribution. The obvious implementation —
 softmax over the vocabulary, `argsort` to build the nucleus, `rng.choice(p=probs)` to
-draw — measured **2.7–3.0 ms per sampled token** on real model logits. For context,
-a single-stream decode step is ~29 ms, and at batch 8 the sampler runs eight times
-per step, so sampling was ~10% of end-to-end latency for any non-greedy request.
+draw — is what the engine now times as its "literal reference" path.
 
-**Decision.** Compute probabilities with the *global* softmax (0.14 ms), keep the top
-`_CANDIDATE_LIMIT = 512` with `argpartition` (0.07 ms instead of 1.2 ms for a full
-`argsort`), and draw by inverse-CDF with `searchsorted` (0.02 ms instead of 0.35 ms for
-`rng.choice`). If the top-p nucleus reaches the edge of the candidate set, fall back to
-the full-vocabulary path.
+**Decision.** Compute probabilities with the *global* softmax, keep the top
+`_CANDIDATE_LIMIT = 512` with `argpartition`, and draw by inverse-CDF with
+`searchsorted`. If the top-p nucleus reaches the edge of the candidate set, fall
+back to the full-vocabulary path.
 
 **Consequences.**
-* Measured on real logits: `top_p=0.95` 2.99 ms → **0.55 ms (5.5x)**; `top_k=50`
-  1.14 ms → 0.63 ms; greedy and untruncated paths unchanged.
+* `bench/diagnostics/sampler_cost.py` times both algorithms on real SmolLM2 logits
+  from a natural-language prompt (median of 20 draws; CSV committed):
+  `top_p=0.95` **0.31–0.33 ms vs 1.62–1.65 ms (5.0–5.3x)**; `top_k=50`
+  0.32 ms vs 1.26 ms (3.9x); untruncated 0.36 vs 0.41 ms; greedy 0.017 vs 0.005 ms
+  — greedy is *slower* than a bare `argmax` because `sample()` defensively copies
+  the logits to float32, which is irrelevant next to a 24 ms decode step but is
+  stated rather than hidden.
+* At 0.31 ms per draw, sampling is ~1.3% of a 24 ms single-stream decode step
+  (was ~10% before this change) and ~3% of a batch-8 step.
 * The fast path is *exact*, not approximate, and that is not hand-waving: because the
   normaliser is global, min-p and top-p make the same decisions as the reference;
   top-k renormalises exactly as the reference's masked softmax does. The only way it
@@ -253,12 +284,14 @@ the full-vocabulary path.
   detected and deferred. A test compares the two paths' full probability vectors for
   four truncation settings, plus three tests that spy on the fallback.
 * 512 candidates is far more than needed in practice: on real SmolLM2 logits the
-  95%-nucleus is 1–3 tokens, because a trained model is sharply peaked.
+  95%-nucleus is a handful of tokens, because a trained model is sharply peaked.
+  On a **random-token prompt** the distribution is flat and the fallback fires — the
+  diagnostic uses natural text for that reason.
 
 **Rejected.** Approximating top-p over a fixed candidate set without the fallback —
 it silently changes the distribution for flat logits, which is exactly when sampling
-quality matters most. Also rejected: `rng.choice(p=...)` (0.35 ms) and full `argsort`
-(1.2 ms) for a 49k vocabulary.
+quality matters most. Also rejected: `rng.choice(p=...)` and full `argsort` over the
+vocabulary for the truncated paths.
 
 ---
 
@@ -276,3 +309,36 @@ instead of spinning the engine thread.
 * One request's problem never takes down the server or silently blocks the queue.
 * Error messages are part of the API: OpenAI-shaped `{"error": {...}}` with a
   `type` and a message that names the offending parameter.
+
+---
+
+## ADR-14: Dispatch GEMV vs GEMM by measured crossover, and re-measure it
+
+**Context.** `linear()` can either call BLAS once for the whole `(rows, in)` batch or
+loop one GEMV per row. The right choice depends on row count: per-row GEMV avoids a
+skinny GEMM's blocking overhead at low concurrency, while one GEMM amortises the
+weight read across rows and wins at higher concurrency. The threshold shipped as 8,
+justified by a table whose batch-8 row was *faster* than its batch-6 row — a
+non-monotonic result that came from single-run samples on a machine with stray
+processes on it.
+
+**Decision.** Re-measure both paths explicitly (force one GEMV per row, then force
+one GEMM, median of 7 runs, min/max recorded) and set
+`_GEMV_ROW_THRESHOLD = 4` in `nanoinfer/nn/ops.py`.
+
+**Consequences.**
+* Forced-path whole-model decode (SmolLM2-135M, ms/step): GEMV wins 1.45x at 2 rows
+  and 1.18x at 3, ties at 4, and loses from 6 up (137 vs 84 ms at 8 rows). Threshold
+  = 4.
+* The old threshold of 8 sent 8-concurrent decode down the 1.63x-slower path:
+  fixing it took 8-concurrent throughput from 65 to 96 tok/s and the serial-vs-
+  batched win from 1.71x to 2.54x.
+* The comparison is a script (`bench/diagnostics/profile.py --only gemv`), not a
+  paragraph: raw data in `bench/results/microbench_gemv.csv`. Re-run it after
+  touching the threshold or the weight layout.
+* A unit test forces both paths at every row count 1–9 and asserts they agree
+  numerically, so dispatch can never silently change results (it previously claimed
+  that in the README without a test).
+
+**Rejected.** Keeping a single hard-coded constant with no reproducible artifact —
+that is exactly how the wrong value survived a review.
