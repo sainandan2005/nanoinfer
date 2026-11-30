@@ -155,12 +155,18 @@ class Engine:
 
         model_dir = Path(model_dir)
         model_config = ModelConfig.from_json(model_dir)
-        weights = load_weights(model_dir, model_config, dtype=dtype, verbose=verbose)
+        engine_config = config or EngineConfig()
+        weights = load_weights(
+            model_dir,
+            model_config,
+            dtype=dtype,
+            verbose=verbose,
+            fuse_mlp=engine_config.fuse_mlp,
+        )
         tensors = getattr(weights, "tensors", weights)
         if not isinstance(tensors, Mapping):  # pragma: no cover - defensive
             raise TypeError("load_weights must return a mapping of tensor name -> ndarray")
 
-        engine_config = config or EngineConfig()
         kv_cache = KVCache.from_config(
             engine_config,
             num_kv_heads=model_config.num_key_value_heads,

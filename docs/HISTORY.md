@@ -119,6 +119,10 @@ listed as open were closed, each with its own committed artifact:
 * **Quantization reference (ADR-16).** Per-output-channel int8 measured on real
   weights: 3.98x smaller, +0.23% cross-entropy, and **no CPU speedup** — the
   honest result that motivates a GPU W8A16 kernel.
+* **FFN fusion (ADR-17).** Gate/up projections fused into one matmul at load
+  time: paired A/B shows +5.4% single-stream decode and +7.9% at 8 concurrent, with
+  byte-identical generation and an identical parameter count
+  (`bench/results/mlp_fusion.csv`).
 * **Ops polish (ADR-15).** Retryable 503 for post-admission capacity failures,
   wait-time-based shedding (`max_queue_wait_s`) on top of the depth bound, an
   opt-in per-client token bucket, and Prometheus alert rules

@@ -119,7 +119,7 @@ runs the whole thing on a free Colab CPU runtime.
 |---|---|
 | **Weights** | `safetensors` reader written from the format spec: mmap, bf16→fp32, sharded checkpoints, header validation |
 | **Tokenization** | byte-level BPE from `tokenizer.json`: merge ranks, added tokens, ChatML templates, UTF-8-safe streaming detokenizer |
-| **Model** | Llama/Qwen2 family: RMSNorm, RoPE, GQA, SwiGLU, tied embeddings, QKV bias |
+| **Model** | Llama/Qwen2 family: RMSNorm, RoPE, GQA, SwiGLU, tied embeddings, QKV bias; gate/up FFN projections fused at load time (~6–8% decode, ADR-17) |
 | **Attention** | paged attention over block tables, GQA broadcasting, chunked online softmax (bounded memory at long context) |
 | **KV memory** | paged block pool with refcounts, content-hashed prefix sharing, LRU-ish eviction |
 | **Scheduling** | continuous batching, chunked prefill, bounded admission (429 + `Retry-After` under overload), recompute-based preemption |
@@ -219,7 +219,7 @@ rather than a unit test.
 
 ## Design decisions
 
-Sixteen ADRs in [docs/design-decisions.md](docs/design-decisions.md), each with
+Seventeen ADRs in [docs/design-decisions.md](docs/design-decisions.md), each with
 context, alternatives and costs. Highlights:
 
 * **ADR-1** — implement in NumPy instead of wrapping PyTorch: on CPU, torch is not
@@ -240,6 +240,8 @@ context, alternatives and costs. Highlights:
 * **ADR-16** — ship an int8 weight-only reference with a measured accuracy budget
   (+0.23% cross-entropy) and no false CPU speedup claim; the 4x memory win needs a
   GPU kernel.
+* **ADR-17** — fuse each layer's gate/up FFN projections into one matmul at load
+  time: measured +5–8% decode, numerically transparent, opt-out for A/B work.
 
 ## Supported models
 
@@ -313,9 +315,7 @@ general rather than one hardcoded checkpoint.
    same benchmarks with GPU numbers, and a nanoinfer-vs-PyTorch comparison.
 3. **Queue-age-based load shedding and per-client limits** on top of the bounded
    admission queue (see the overload postmortem's follow-ups).
-4. **Fused `gate`/`up` projection** (one matmul instead of two: ~30 fewer BLAS calls
-   per decode step).
-5. **Speculative decoding** (draft model + rejection sampling), which the
+4. **Speculative decoding** (draft model + rejection sampling), which the
    batch/scheduler design already accommodates.
 6. **Multi-GPU / tensor parallel** scaffolding.
 
@@ -339,7 +339,7 @@ nanoinfer/
 │   ├── run_sweep.py        # the benchmark harness behind the numbers
 │   ├── loadtest_openloop.py# offered-rate load test: shedding, latency, KV leaks
 │   ├── plot.py             # dependency-free SVG charts
-│   ├── diagnostics/        # profile, dispatch ablation, BLAS policy, attention,
+│   ├── diagnostics/        # profile, dispatch ablation, BLAS policy, FFN fusion, attention,
 │   │                       # sampler cost, quantization, tokenizer parity
 │   ├── external/           # committed llama.cpp CLI + HTTP comparisons, raw JSON
 │   ├── results/            # committed CSV + environment (SmolLM2-135M)

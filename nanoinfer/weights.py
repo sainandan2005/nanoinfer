@@ -171,7 +171,9 @@ class _HFCheckpoint:
         )
 
 
-def map_hf_tensors(raw: Mapping[str, np.ndarray], config: ModelConfig) -> dict[str, np.ndarray]:
+def map_hf_tensors(
+    raw: Mapping[str, np.ndarray], config: ModelConfig, *, fuse_mlp: bool = False
+) -> dict[str, np.ndarray]:
     """Translate a raw HF state dict into nanoinfer's internal names.
 
     The returned dict follows the exact layout documented at the top of this
@@ -300,12 +302,20 @@ def map_hf_tensors(raw: Mapping[str, np.ndarray], config: ModelConfig) -> dict[s
         tensors[layer_path + "ffn_norm.weight"] = source.take(
             layer_path + "post_attention_layernorm.weight", (hidden,), "FFN RMSNorm"
         )
-        tensors[layer_path + "ffn.gate.weight"] = source.take(
+        gate = source.take(
             layer_path + "mlp.gate_proj.weight", (intermediate, hidden), "FFN gate projection"
         )
-        tensors[layer_path + "ffn.up.weight"] = source.take(
+        up = source.take(
             layer_path + "mlp.up_proj.weight", (intermediate, hidden), "FFN up projection"
         )
+        if fuse_mlp:
+            # One (2*intermediate, hidden) matmul instead of two per layer. The
+            # forward pass splits the result back into gate/up halves; measured in
+            # bench/results/mlp_fusion.csv.
+            tensors[layer_path + "ffn.gate_up.weight"] = np.concatenate((gate, up), axis=0)
+        else:
+            tensors[layer_path + "ffn.gate.weight"] = gate
+            tensors[layer_path + "ffn.up.weight"] = up
         tensors[layer_path + "ffn.down.weight"] = source.take(
             layer_path + "mlp.down_proj.weight", (hidden, intermediate), "FFN down projection"
         )
@@ -442,6 +452,7 @@ def load_weights(
     dtype: str | np.dtype[Any] = "float32",
     *,
     verbose: bool = False,
+    fuse_mlp: bool = False,
 ) -> ModelWeights:
     """Load a checkpoint directory (or single ``.safetensors`` file) into engine form.
 
@@ -485,7 +496,7 @@ def load_weights(
             ".safetensors file"
         )
 
-    mapped = map_hf_tensors(raw, config)
+    mapped = map_hf_tensors(raw, config, fuse_mlp=fuse_mlp)
     _check_floating(mapped)
     tensors = _cast(mapped, target)
     unique = {id(array): array for array in tensors.values()}

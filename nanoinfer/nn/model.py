@@ -136,14 +136,27 @@ class LlamaModel:
         self.scale = 1.0 / float(np.sqrt(cfg.resolved_head_dim))
 
         # Fail fast with a readable message rather than a KeyError 30 layers deep.
+        # The FFN may be loaded as gate+up or as one fused gate_up tensor.
+        self._fused_mlp = "layers.0.ffn.gate_up.weight" in weights
+        ffn_suffixes = (
+            ("ffn.gate_up.weight",) if self._fused_mlp else ("ffn.gate.weight", "ffn.up.weight")
+        )
         required = [
             "embed_tokens.weight",
             "final_norm.weight",
             "lm_head.weight",
-            *(f"layers.{i}.{suffix}" for i in range(cfg.num_hidden_layers) for suffix in (
-                "attn_norm.weight", "attn.qkv.weight", "attn.o.weight",
-                "ffn_norm.weight", "ffn.gate.weight", "ffn.up.weight", "ffn.down.weight",
-            )),
+            *(
+                f"layers.{i}.{suffix}"
+                for i in range(cfg.num_hidden_layers)
+                for suffix in (
+                    "attn_norm.weight",
+                    "attn.qkv.weight",
+                    "attn.o.weight",
+                    "ffn_norm.weight",
+                    "ffn.down.weight",
+                    *ffn_suffixes,
+                )
+            ),
         ]
         missing = [name for name in required if name not in weights]
         if missing:
@@ -234,8 +247,14 @@ class LlamaModel:
 
             ffn_norm = self.weights[f"{prefix}.ffn_norm.weight"]
             h = rms_norm(x, ffn_norm, cfg.rms_norm_eps)
-            gate = linear(h, self.weights[f"{prefix}.ffn.gate.weight"])
-            up = linear(h, self.weights[f"{prefix}.ffn.up.weight"])
+            if self._fused_mlp:
+                fused = linear(h, self.weights[f"{prefix}.ffn.gate_up.weight"])
+                half = fused.shape[-1] // 2
+                gate = fused[..., :half]
+                up = fused[..., half:]
+            else:
+                gate = linear(h, self.weights[f"{prefix}.ffn.gate.weight"])
+                up = linear(h, self.weights[f"{prefix}.ffn.up.weight"])
             x = x + linear(silu(gate) * up, self.weights[f"{prefix}.ffn.down.weight"])
 
         x = rms_norm(x, self.weights["final_norm.weight"], cfg.rms_norm_eps)

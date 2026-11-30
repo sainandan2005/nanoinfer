@@ -448,3 +448,41 @@ kernel. Do **not** expose it as an engine mode.
 and would make the "quantized" label dishonest). Implementing GPTQ/AWQ calibration
 without GPU infrastructure or a perplexity harness to justify it — a larger
 project that needs the kernel first.
+
+---
+
+## ADR-17: Fuse the FFN gate/up projections at load time
+
+**Context.** Every layer's SwiGLU FFN reads the same normalised hidden state twice:
+once for `gate_proj` (1536×576) and once for `up_proj` (1536×576). The FFN holds
+two-thirds of the parameters, and a decode step issues ~210 BLAS calls, of which
+60 are these pairs across 30 layers. On CPU those are small matmuls where call
+overhead matters.
+
+**Decision.** When loading a checkpoint, stack `gate` and `up` into one
+`(2*intermediate, hidden)` tensor (`ffn.gate_up.weight`) and call `linear` once per
+layer, splitting the result back into gate/up halves. `EngineConfig.fuse_mlp`
+defaults to True; `--no-fuse-mlp` keeps the classic layout for A/B benchmarks and
+for callers that inspect raw weights.
+
+**Consequences.**
+* Paired A/B on the real SmolLM2 checkpoint (5 repetitions, modes alternating,
+  cold cache per arm; `bench/diagnostics/mlp_fusion.py`): **single-stream decode
+  +5.4% median** (per-repetition ratios 1.01–1.52x) and **8-request batching +7.9%**
+  (0.98–1.14x). ITL drops correspondingly; TTFT is unchanged because prefill was
+  not the target. Raw CSV: `bench/results/mlp_fusion.csv`.
+* The arithmetic is transparent, not approximated: a unit test builds both layouts
+  from the same weights and compares logits, and a full-model greedy generation is
+  byte-identical between layouts. The parameter count is checked to be identical.
+* **Cost:** the internal weight layout differs from the classic HF-derived one, so
+  code that inspects `ffn.gate.weight` must use `fuse_mlp=False` (or `--no-fuse-mlp`).
+  The fused tensor also duplicates nothing: it is the same bytes concatenated.
+* This is a CPU-side BLAS-call win; on a GPU path with fused SwiGLU kernels the
+  benefit would move into the kernel instead.
+
+**Rejected.** Concatenating the two weights at every forward pass (an extra copy
+per step, defeating the purpose). Fusing `qkv` further (they are already one
+tensor) or `down` into the gate (different shapes and a non-linearity between
+them). Making the classic layout the default: the fusion is measured, tested and
+byte-identical in output, so opt-out is the right polarity.
+

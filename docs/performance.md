@@ -331,6 +331,26 @@ overtakes it during prefill, where the score computation is real work. At 64
 tokens of context, attention is cheap because the KV cache is small (45 KiB per
 token across 30 layers).
 
+## FFN fusion: one matmul instead of two per layer
+
+SwiGLU reads the same input for `gate` and `up`; stacking them into one
+`(2*intermediate, hidden)` matrix removes ~30 BLAS calls per decode step and keeps
+the bytes identical. The loader fuses by default (`EngineConfig.fuse_mlp`,
+`--no-fuse-mlp` to opt out). Paired A/B on the real SmolLM2 checkpoint, modes
+alternating, cold cache, 5 repetitions (`bench/diagnostics/mlp_fusion.py`):
+
+| Workload | Split layout | Fused layout | Paired change | Per-repetition ratios |
+|---|---:|---:|---:|---:|
+| single-stream decode | 24.9 tok/s | 35.8 tok/s | **+5.4%** (median ratio) | 1.01–1.52x |
+| 8-request batching | 83.8 tok/s | 90.0 tok/s | **+7.9%** | 0.98–1.14x |
+
+The wide ratio range is machine drift on this laptop, not the fusion: the two arms
+alternate within each repetition so the per-repetition ratio is the stable number.
+TTFT is unchanged (prefill was not the target), the parameter count is identical,
+and a unit test plus a full-model greedy generation confirm the layouts are
+numerically transparent. Raw CSV: `bench/results/mlp_fusion.csv`; rationale in
+ADR-17.
+
 ## Second model: Qwen2.5-0.5B
 
 The engine is model-agnostic, so the same sweep runs on a very different

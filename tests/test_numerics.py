@@ -306,3 +306,21 @@ def test_linear_gemv_and_gemm_paths_agree():
             assert np.allclose(gemv_bias, gemm_bias, atol=1e-5), f"rows={rows}"
     finally:
         ops._GEMV_ROW_THRESHOLD = original
+
+
+def test_fused_ffn_matches_two_linears(config, weights, config_engine):
+    """One gate/up matmul must be numerically transparent, not an approximation."""
+    fused = dict(weights)
+    for layer in range(config.num_hidden_layers):
+        prefix = f"layers.{layer}"
+        gate = fused.pop(f"{prefix}.ffn.gate.weight")
+        up = fused.pop(f"{prefix}.ffn.up.weight")
+        fused[f"{prefix}.ffn.gate_up.weight"] = np.concatenate([gate, up], axis=0)
+
+    tokens = [11, 45, 7, 90, 22, 5, 61, 33]
+    plain = new_model(config, weights, config_engine)
+    fused_model = new_model(config, fused, config_engine)
+    out_plain = plain.forward(build_forward_batch([(tokens, 0, [1, 5])], BLOCK_SIZE))
+    out_fused = fused_model.forward(build_forward_batch([(tokens, 0, [1, 5])], BLOCK_SIZE))
+    assert out_plain.shape == out_fused.shape
+    assert np.max(np.abs(out_plain - out_fused)) < TOL

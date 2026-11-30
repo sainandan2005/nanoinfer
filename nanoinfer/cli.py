@@ -30,6 +30,7 @@ def _engine_config_from_args(args: argparse.Namespace) -> EngineConfig:
         "max_model_len": args.max_model_len,
         "prefill_chunk_size": args.prefill_chunk_size,
         "enable_prefix_caching": not args.no_prefix_caching,
+        "fuse_mlp": not getattr(args, "no_fuse_mlp", False),
         "enable_chunked_prefill": not args.no_chunked_prefill,
         "seed": args.seed,
         "blas_threads": getattr(args, "blas_threads", None),
@@ -61,6 +62,12 @@ def _add_engine_args(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--max-model-len", type=int, default=4096, help="max prompt+generation length")
     group.add_argument("--prefill-chunk-size", type=int, default=512, help="max prefill tokens per step")
     group.add_argument("--no-prefix-caching", action="store_true", help="disable prefix block sharing")
+    group.add_argument(
+        "--no-fuse-mlp",
+        action="store_true",
+        help="load the classic two-matmul gate/up FFN instead of the fused one "
+        "(A/B benchmarking; the fused layout is faster and numerically equivalent)",
+    )
     group.add_argument("--no-chunked-prefill", action="store_true", help="disable chunked prefill")
     group.add_argument("--dtype", default="float32", choices=["float32", "float16"])
     group.add_argument(

@@ -445,3 +445,27 @@ def test_nominal_param_count_matches_weight_tensors(name: str, config: ModelConf
         seen.add(id(array))
         total += int(array.size)
     assert config.num_params_nominal == total, name
+
+
+def test_map_hf_tensors_can_fuse_gate_up() -> None:
+    """Fusion is a layout change only: the fused tensor is gate stacked on up."""
+    config = tiny_llama_config()
+    raw = _make_state_dict(config)
+    plain = map_hf_tensors(raw, config)
+    fused = map_hf_tensors(raw, config, fuse_mlp=True)
+
+    expected = np.concatenate(
+        (plain["layers.0.ffn.gate.weight"], plain["layers.0.ffn.up.weight"]), axis=0
+    )
+    assert fused["layers.0.ffn.gate_up.weight"].shape == (
+        2 * config.intermediate_size,
+        config.hidden_size,
+    )
+    np.testing.assert_array_equal(fused["layers.0.ffn.gate_up.weight"], expected)
+    assert "layers.0.ffn.gate.weight" not in fused
+    assert "layers.0.ffn.up.weight" not in fused
+    # Nothing else about the mapping changes.
+    for key, array in plain.items():
+        if key.endswith(("ffn.gate.weight", "ffn.up.weight")):
+            continue
+        np.testing.assert_array_equal(fused[key], array)

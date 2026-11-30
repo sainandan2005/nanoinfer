@@ -239,6 +239,17 @@ class EngineConfig:
     overload_retry_after_s: float = 1.0
     """``Retry-After`` value returned with 429 responses when the queue is full."""
 
+    fuse_mlp: bool = True
+    """Fuse each layer's gate/up FFN projections into one matmul at load time.
+
+    The FFN holds two-thirds of the parameters, and its gate/up pair is two matmuls
+    over the same input. One (2*intermediate, hidden) matmul replaces them, so a
+    decode step issues ~30 fewer BLAS calls. The forward pass splits the result back
+    into gate/up halves, so the arithmetic is unchanged (regression-tested); measured
+    speedup in ``bench/results/mlp_fusion.csv``. Set False to load the classic
+    layout (useful for A/B benchmarks and for callers that inspect weights).
+    """
+
     max_queue_wait_s: float = 30.0
     """Estimated queue wait above which a new request is rejected with 429.
 
