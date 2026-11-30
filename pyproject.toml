@@ -53,6 +53,7 @@ markers = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["notebooks", "_scratch"]
 target-version = "py310"
 
 [tool.ruff.lint]

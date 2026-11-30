@@ -1,0 +1,14 @@
+{
+  "model_dir": "models/qwen2.5-0.5b",
+  "model_params": 494032768,
+  "numpy_version": "2.4.6",
+  "nanoinfer_version": "0.1.0",
+  "python_version": "3.11.9",
+  "platform": "Windows-10-10.0.26300-SP0",
+  "processor": "Intel64 Family 6 Model 186 Stepping 3, GenuineIntel",
+  "cpu_count": 12,
+  "kv_cache_bytes": 402653184,
+  "kv_cache_blocks": 1024,
+  "block_size": 16,
+  "weights_bytes": 1976131072
+}

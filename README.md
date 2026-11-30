@@ -99,6 +99,10 @@ print(engine.tokenizer.decode(list(tokens)))
 engine.stop()
 ```
 
+More in [examples/](examples/): a dependency-free streaming chat client, an
+HTTP-level load test, and `curl` recipes. [notebooks/colab_cpu_demo.ipynb](notebooks/colab_cpu_demo.ipynb)
+runs the whole thing on a free Colab CPU runtime.
+
 ## What is actually implemented
 
 | Layer | What's here |
@@ -198,10 +202,14 @@ context, alternatives and costs. Highlights:
 Any Llama-architecture decoder with a `config.json`: Llama 2/3, SmolLM2,
 Qwen2/2.5, Mistral, TinyLlama. Verified end to end:
 
-| Model | Params | Notes | Measured |
+| Model | Params | Notes | Measured (this CPU) |
 |---|---|---|---|
-| `smollm2-135m` | 135M | default; 3:1 GQA, tied embeddings | 32.5 tok/s |
-| `qwen2.5-0.5b` | 494M | 7:1 GQA, **QKV bias**, 152k vocab, 32k ctx | ~4–10 tok/s |
+| `smollm2-135m` | 135M | default; 3:1 GQA, tied embeddings, 49k vocab | 32.5 tok/s single-stream, 73.6 at 16 concurrent |
+| `qwen2.5-0.5b` | 494M | 7:1 GQA, **QKV bias**, 152k vocab, 32k ctx | 7.6 tok/s single-stream, 24.3 at 16 concurrent |
+
+Qwen is 2.7× slower per token because it has 3.6× the parameters (1.9 GiB fp32 of
+weights to stream per token) and a 152k-entry output head. Both are measured, not
+estimated — see [docs/performance.md](docs/performance.md#second-model-qwen255-05b).
 
 ```bash
 python -m nanoinfer.cli download qwen2.5-0.5b --out models
@@ -255,8 +263,11 @@ nanoinfer/
 │   ├── run_sweep.py        # the benchmark harness behind the numbers
 │   ├── plot.py             # dependency-free SVG charts
 │   ├── diagnostics/        # engine-internals profiling
-│   ├── results/            # committed CSV + environment
+│   ├── results/            # committed CSV + environment (SmolLM2-135M)
+│   ├── results-qwen/       # committed CSV (Qwen2.5-0.5B)
 │   └── plots/              # committed SVG
+├── examples/               # chat CLI, HTTP load test, curl recipes
+├── notebooks/              # Colab CPU demo (free tier, no GPU)
 ├── docs/                   # architecture, ADRs, performance analysis
 └── tests/                  # 258 tests
 ```

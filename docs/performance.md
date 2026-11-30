@@ -158,6 +158,42 @@ The general lesson — for CPU inference, the *request batch* is the unit of
 parallelism, and per-call BLAS fan-out mostly adds synchronisation — is the sort
 of thing that only shows up when you measure rather than assume.
 
+## Second model: Qwen2.5-0.5B
+
+The engine is model-agnostic, so the same sweep runs on a very different
+architecture: 494M params, **7:1 GQA** (14 query / 2 KV heads), **QKV bias**,
+152k vocabulary, 32k context. Raw CSV in `bench/results-qwen/`.
+
+| Concurrent | Throughput (tok/s) | TTFT (ms) | ITL (ms) |
+|---:|---:|---:|---:|
+| 1 | 7.6 | 367 | 121 |
+| 2 | 8.4 | 617 | 222 |
+| 4 | 9.3 | 1137 | 402 |
+| 8 | 10.0 | 2039 | 746 |
+| 16 | **24.3** | 3464 | 535 |
+
+| | SmolLM2-135M | Qwen2.5-0.5B | ratio |
+|---|---:|---:|---:|
+| Params (fp32 weights) | 135M (538 MB) | 494M (1885 MB) | 3.6x |
+| Single-stream decode | 32.5 tok/s | 7.6 tok/s | 4.3x slower |
+| Prefill throughput | 110–220 tok/s | 36–75 tok/s | ~3x slower |
+| Prefix-cache TTFT win | 18.6x | 21.3x | similar |
+
+Two observations that justify the engine's design:
+
+* **Decode scales with weight bytes, not parameter count.** 3.6x the weights gives
+  4.3x slower decode: Qwen is slightly *worse* than linear because its 152k-vocab
+  output head (`896 × 151936` = 136M params, 545 MB) is read every step for a
+  single token.
+* **The 8 → 16 concurrency jump appears on both models** (9 → 24 tok/s here,
+  38 → 74 on SmolLM2). That is the GEMV/GEMM dispatch crossover described under
+  *Throughput vs concurrency*: below 8 rows the engine re-reads weights per row, so
+  batching only starts paying when one GEMM serves the whole batch.
+
+Serial vs batched on Qwen: 24.20 s → 19.78 s (1.22x) for 8 requests × 24 tokens —
+smaller than SmolLM2's 1.65x, because per-token work here is dominated by streaming
+1.9 GB of weights rather than by per-row compute.
+
 ## What this does not do
 
 Stated plainly, because a reviewer will find out anyway:

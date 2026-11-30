@@ -1,0 +1,6 @@
+name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,repeats
+concurrency-1,1,1,32,24,24,3.153,7.61,366.5,366.5,121.2,143.8,3153.3,8,1024,3
+concurrency-2,2,2,32,24,48,5.714,8.4,616.5,616.5,221.6,254.1,5713.1,14,1024,3
+concurrency-4,4,4,32,24,96,10.374,9.25,1137.0,1137.3,401.6,459.8,10373.5,26,1024,3
+concurrency-8,8,8,32,24,192,19.194,10.0,2039.4,2040.1,745.8,819.9,19193.0,50,1024,3
+concurrency-16,16,16,32,24,384,15.772,24.35,3464.1,3465.5,535.0,580.7,15768.5,98,1024,3

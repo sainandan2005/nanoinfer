@@ -1,0 +1,5 @@
+name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,prefill_tok_s
+prefill-16,1,1,16,8,8,1.218,6.57,445.6,445.6,110.3,150.1,1217.5,52,1024,35.9
+prefill-64,1,1,64,8,8,1.857,4.31,1020.7,1020.7,119.4,137.9,1856.4,56,1024,62.7
+prefill-256,1,1,256,8,8,4.283,1.87,3395.4,3395.4,126.8,148.4,4283.0,72,1024,75.4
+prefill-1024,1,1,1024,8,8,15.322,0.52,14415.9,14415.9,129.4,172.2,15321.5,136,1024,71.0
