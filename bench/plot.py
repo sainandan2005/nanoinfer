@@ -163,7 +163,7 @@ def line_chart(
             f'fill="#6b7280">{note}</text>'
         )
     parts.append("</svg>")
-    path.write_text("\n".join(parts), encoding="utf-8")
+    path.write_text("\n".join(parts), encoding="utf-8", newline="\n")
 
 
 def bar_chart(
@@ -203,7 +203,7 @@ def bar_chart(
             f'font-weight="600">{note}</text>'
         )
     parts.append("</svg>")
-    path.write_text("\n".join(parts), encoding="utf-8")
+    path.write_text("\n".join(parts), encoding="utf-8", newline="\n")
 
 
 def make_all_plots(results_dir: Path, plots_dir: Path) -> list[Path]:
@@ -218,25 +218,37 @@ def make_all_plots(results_dir: Path, plots_dir: Path) -> list[Path]:
         concurrency = [_float(r, "concurrency") for r in rows]
         throughput = [_float(r, "throughput_tok_s") for r in rows]
         itl = [_float(r, "itl_mean_ms") for r in rows]
+        # Doubling concurrency on a linear axis would bury the 1->2 change and
+        # stretch 8->16; plotting by index with explicit doubling labels makes the
+        # axis log2-like and honest about the discontinuity the docs discuss.
+        positions = [float(index) for index in range(len(rows))]
+        labels = [f"{int(c)}" for c in concurrency]
+        runs = rows[0].get("repeats") or rows[0].get("runs") or "1"
+        spread = ""
+        if "throughput_min_tok_s" in rows[-1] and "throughput_max_tok_s" in rows[-1]:
+            spread = (
+                f"; last point {rows[-1]['throughput_min_tok_s']}-"
+                f"{rows[-1]['throughput_max_tok_s']} tok/s across runs"
+            )
         out = plots_dir / "throughput_vs_concurrency.svg"
         line_chart(
             out,
             "Aggregate throughput vs concurrency",
-            "concurrent sequences",
+            "concurrent sequences (doubling)",
             "output tokens / second",
-            [("nanoinfer", concurrency, throughput)],
-            labels=[f"{int(c)}" for c in concurrency],
-            notes=[f"{rows[0].get('repeats', '1')} runs per point, median kept"],
+            [("nanoinfer", positions, throughput)],
+            labels=labels,
+            notes=[f"median of {runs} runs per point{spread}"],
         )
         written.append(out)
         out2 = plots_dir / "itl_vs_concurrency.svg"
         line_chart(
             out2,
             "Inter-token latency vs concurrency",
-            "concurrent sequences",
+            "concurrent sequences (doubling)",
             "mean ITL (ms)",
-            [("nanoinfer", concurrency, itl)],
-            labels=[f"{int(c)}" for c in concurrency],
+            [("nanoinfer", positions, itl)],
+            labels=labels,
         )
         written.append(out2)
 
@@ -245,7 +257,12 @@ def make_all_plots(results_dir: Path, plots_dir: Path) -> list[Path]:
     if path.exists():
         rows = _read(path)
         wall = [_float(r, "wall_seconds") for r in rows]
-        speedup = wall[0] / wall[1] if len(wall) > 1 and wall[1] else 0.0
+        speedup = _float(rows[1], "speedup_median") if len(rows) > 1 else 0.0
+        if not speedup and len(wall) > 1 and wall[1]:
+            speedup = wall[0] / wall[1]
+        note = f"{speedup:.2f}x faster (paired, median)" if speedup else None
+        if len(rows) > 1 and rows[1].get("speedup_min"):
+            note = f"{speedup:.2f}x faster [{rows[1]['speedup_min']}-{rows[1]['speedup_max']}]"
         out = plots_dir / "serial_vs_batched.svg"
         bar_chart(
             out,
@@ -253,7 +270,7 @@ def make_all_plots(results_dir: Path, plots_dir: Path) -> list[Path]:
             "wall time (s)",
             ["serial\n(one at a time)", "continuous\nbatching"],
             wall,
-            note=f"{speedup:.2f}x faster" if speedup else None,
+            note=note,
         )
         written.append(out)
 
@@ -263,13 +280,14 @@ def make_all_plots(results_dir: Path, plots_dir: Path) -> list[Path]:
         rows = _read(path)
         lengths = [_float(r, "prompt_tokens") for r in rows]
         ttft = [_float(r, "ttft_mean_ms") for r in rows]
+        positions = [float(index) for index in range(len(rows))]
         out = plots_dir / "ttft_vs_prompt_length.svg"
         line_chart(
             out,
             "Time to first token vs prompt length",
-            "prompt tokens (prefill)",
+            "prompt tokens (prefill, log-spaced)",
             "TTFT (ms)",
-            [("nanoinfer", lengths, ttft)],
+            [("nanoinfer", positions, ttft)],
             labels=[f"{int(v)}" for v in lengths],
             notes=["prefill is O(prompt) work for one output token"],
         )
@@ -281,6 +299,17 @@ def make_all_plots(results_dir: Path, plots_dir: Path) -> list[Path]:
         rows = _read(path)
         ttft = [_float(r, "ttft_mean_ms") for r in rows]
         labels = [row.get("mode", "") for row in rows]
+        ratio = _float(rows[1], "ttft_speedup_median") if len(rows) > 1 else 0.0
+        if not ratio and len(ttft) > 1 and ttft[1]:
+            ratio = ttft[0] / ttft[1]
+        note = None
+        if ratio:
+            note = f"{ratio:.2f}x lower TTFT"
+            if len(rows) > 1 and rows[1].get("ttft_speedup_min"):
+                note = (
+                    f"{ratio:.2f}x lower TTFT "
+                    f"[{rows[1]['ttft_speedup_min']}-{rows[1]['ttft_speedup_max']}]"
+                )
         out = plots_dir / "prefix_cache.svg"
         bar_chart(
             out,
@@ -288,7 +317,7 @@ def make_all_plots(results_dir: Path, plots_dir: Path) -> list[Path]:
             "mean TTFT (ms)",
             [f"cache\n{label}" for label in labels],
             ttft,
-            note=(f"{ttft[0] / ttft[1]:.1f}x lower TTFT" if len(ttft) > 1 and ttft[1] else None),
+            note=note,
         )
         written.append(out)
 

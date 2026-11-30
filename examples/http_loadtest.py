@@ -21,6 +21,7 @@ import statistics
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 
 def one_request(base_url: str, model: str, prompt: str, max_tokens: int, out: queue.Queue) -> None:
@@ -55,6 +56,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--max-tokens", type=int, default=32)
     parser.add_argument("--prompt", default="Explain continuous batching briefly.")
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="write a JSON result file (config, throughput, latency percentiles)",
+    )
     args = parser.parse_args(argv)
 
     results: queue.Queue = queue.Queue()
@@ -102,6 +108,32 @@ def main(argv: list[str] | None = None) -> int:
     print(f"throughput           {tokens / wall:.1f} output tokens/s")
     print(f"latency mean / p50   {statistics.fmean(latencies) * 1000:.0f} / {pct(latencies, 0.5) * 1000:.0f} ms")
     print(f"latency p95 / max    {pct(latencies, 0.95) * 1000:.0f} / {max(latencies) * 1000:.0f} ms")
+
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(
+            json.dumps(
+                {
+                    "base_url": args.base_url,
+                    "model": args.model,
+                    "requests": len(latencies),
+                    "concurrency": args.concurrency,
+                    "max_tokens": args.max_tokens,
+                    "prompt": args.prompt,
+                    "errors": len(errors),
+                    "wall_seconds": round(wall, 3),
+                    "throughput_tok_s": round(tokens / wall, 2),
+                    "latency_mean_ms": round(statistics.fmean(latencies) * 1000, 1),
+                    "latency_p50_ms": round(pct(latencies, 0.5) * 1000, 1),
+                    "latency_p95_ms": round(pct(latencies, 0.95) * 1000, 1),
+                    "latency_max_ms": round(max(latencies) * 1000, 1),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+        print(f"wrote {args.out}")
     return 0
 
 

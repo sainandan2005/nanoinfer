@@ -1,6 +1,6 @@
-name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,repeats
-concurrency-1,1,1,32,32,32,0.986,32.46,76.6,76.6,29.3,38.8,985.7,9,1024,3
-concurrency-2,2,2,32,32,64,2.279,28.08,211.6,211.6,66.7,85.4,2279.2,16,1024,3
-concurrency-4,4,4,32,32,128,3.821,33.5,364.7,364.8,111.5,137.2,3820.7,30,1024,3
-concurrency-8,8,8,32,32,256,6.67,38.38,588.6,589.1,196.1,233.3,6669.1,58,1024,3
-concurrency-16,16,16,32,32,512,6.956,73.61,1270.0,1270.2,183.3,221.6,6953.4,114,1024,3
+name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,decode_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,prefix_cache_hits,prefix_cache_saved_tokens,runs,throughput_min_tok_s,throughput_max_tok_s,ttft_mean_min_ms,ttft_mean_max_ms
+concurrency-1,1,1,32,32,32,0.835,38.33,41.38,85.6,85.6,24.2,25.6,834.8,4,1024,0,0,3,38.29,38.51,85.6,86.8
+concurrency-2,2,2,32,32,64,1.419,45.11,48.76,147.2,147.2,41.0,43.0,1418.7,8,1024,0,0,3,44.55,45.37,140.1,147.2
+concurrency-4,4,4,32,32,128,2.279,56.16,60.77,238.3,238.5,65.8,73.6,2278.9,16,1024,0,0,3,55.54,56.49,238.3,251.5
+concurrency-8,8,8,32,32,256,2.673,95.76,114.5,506.7,506.9,69.9,82.3,2672.7,32,1024,0,0,3,95.31,97.5,495.7,513.0
+concurrency-16,16,16,32,32,512,3.752,136.47,176.5,940.7,941.1,90.7,97.9,3751.0,64,1024,0,0,3,136.18,137.57,937.5,957.6

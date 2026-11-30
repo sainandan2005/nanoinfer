@@ -159,6 +159,23 @@ class BlockAllocator:
             h = (h * cls._HASH_MULTIPLIER) & cls._MASK
         return h
 
+    def clear_cache(self) -> int:
+        """Drop every cache-only block, keeping blocks a live sequence references.
+
+        Used by the benchmark harness to compare cache-on and cache-off arms from
+        identical memory states, and by tests that need a cold cache without
+        rebuilding the engine. Returns the number of blocks released.
+        """
+        dropped = 0
+        for block_hash, block in list(self._cache.items()):
+            if self.ref_count[block] == 1:
+                del self._cache[block_hash]
+                self.ref_count[block] = 0
+                self._free.append(block)
+                dropped += 1
+        self._free.sort()
+        return dropped
+
     def lookup(self, block_hash: int) -> int | None:
         """Return a cached block for ``block_hash`` (and take a reference), or None."""
         if not self.enable_prefix_caching:

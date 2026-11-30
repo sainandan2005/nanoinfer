@@ -7,7 +7,7 @@ import re
 import threading
 import time
 
-from helpers import greedy_params, make_engine, tiny_engine_config
+from helpers import greedy_params, make_engine, tiny_config, tiny_engine_config
 
 from nanoinfer.serving.engine import EngineError
 from nanoinfer.serving.request import ErrorEvent, FinishEvent, FinishReason, TokenEvent
@@ -253,6 +253,37 @@ def test_prefix_adoption_is_identical_to_recomputing(model_config, engine_config
     finally:
         cached.stop()
         cold.stop()
+
+
+def test_ignore_eos_is_honoured(model_config, engine_config):
+    """Mutation coverage: the default tiny config has no EOS ids, so a dropped
+    ``ignore_eos`` check would pass the rest of the suite unnoticed."""
+    probe = make_engine(config=model_config, engine_config=engine_config, seed=9, start=True)
+    try:
+        first, _ = collect(probe, [1, 2, 3, 4], greedy_params(max_tokens=1))
+    finally:
+        probe.stop()
+    eos_id = first[0]
+
+    engine = make_engine(
+        config=tiny_config(eos_token_ids=(eos_id,)), engine_config=engine_config, seed=9, start=True
+    )
+    try:
+        tokens, finish = collect(
+            engine, [1, 2, 3, 4], SamplingParams(temperature=0.0, max_tokens=8)
+        )
+        assert tokens == [eos_id]
+        assert finish.finish_reason == FinishReason.STOP.value
+
+        tokens, finish = collect(
+            engine,
+            [1, 2, 3, 4],
+            SamplingParams(temperature=0.0, max_tokens=8, ignore_eos=True),
+        )
+        assert len(tokens) == 8
+        assert finish.finish_reason == FinishReason.LENGTH.value
+    finally:
+        engine.stop()
 
 
 def test_scheduler_errors_are_counted_not_hidden():

@@ -1,0 +1,6 @@
+configuration,vocab_size,engine_median_ms,engine_min_ms,engine_max_ms,reference_median_ms,reference_min_ms,reference_max_ms,speedup,repeats,model
+greedy (temperature=0),49152,0.0167,0.0146,0.0267,0.0049,0.0048,0.0052,0.29,20,smollm2-135m
+"temperature=1.0, no truncation",49152,0.3628,0.3254,1.5925,0.4047,0.393,0.4707,1.12,20,smollm2-135m
+"temperature=0.7, top_p=0.95",49152,0.3082,0.2807,0.9441,1.6186,1.4889,4.4956,5.25,20,smollm2-135m
+"temperature=0.9, top_p=0.95",49152,0.3267,0.2835,0.4237,1.6495,1.4475,3.7194,5.05,20,smollm2-135m
+"temperature=1.0, top_k=50",49152,0.3237,0.3146,0.3631,1.2558,1.1786,2.8908,3.88,20,smollm2-135m

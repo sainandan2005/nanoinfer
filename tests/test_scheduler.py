@@ -8,9 +8,10 @@ batch composition.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from helpers import tiny_engine_config
 
-from nanoinfer.cache.blocks import BlockAllocator
+from nanoinfer.cache.blocks import BlockAllocator, OutOfMemory
 from nanoinfer.serving.request import FinishReason, Request, RequestStatus
 from nanoinfer.serving.sampler import SamplingParams
 from nanoinfer.serving.scheduler import Scheduler
@@ -270,3 +271,36 @@ def test_admission_oom_replays_a_preempted_requests_generated_tokens():
     assert batch.requests[0] is resume
     assert batch.num_new_tokens == [10]
     assert batch.batch.input_ids.tolist() == list(range(8)) + [101, 102]
+
+
+def test_decode_at_block_boundary_reserves_headroom():
+    """Mutation coverage for the scheduler's ``+1`` token reservation.
+
+    The reservation exists because a sampled token is appended *after* the
+    forward pass: if that token fills a new block and no block was reserved, the
+    append raises OutOfMemory mid-step, where the engine can only fail the
+    request. With the reservation the scheduler learns about the shortfall before
+    the forward pass and preempts or fails the request cleanly. Deleting the
+    ``+1`` must fail this test.
+    """
+    scheduler, allocator = make_scheduler(
+        num_kv_blocks=3,  # exactly 12 tokens
+        block_size=4,
+        max_num_seqs=1,
+        max_num_batched_tokens=8,
+        prefill_chunk_size=8,
+        enable_prefix_caching=False,
+    )
+    request = make_request(list(range(8)), max_tokens=10, request_id="boundary")
+    scheduler.add(request)
+    try:
+        for _ in range(20):
+            if not scheduler.has_work():
+                break
+            apply_step(scheduler)
+    except OutOfMemory as exc:  # pragma: no cover - only on the mutation
+        pytest.fail(f"block-boundary decode raised inside the step: {exc}")
+
+    assert request.is_finished
+    assert request.error is not None and "num-kv-blocks" in request.error
+    assert allocator.num_used_blocks == 0

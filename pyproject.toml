@@ -31,10 +31,11 @@ dev = [
     "pytest-asyncio>=0.23",
     "httpx>=0.27",
     "ruff>=0.4",
-    "matplotlib>=3.8",
 ]
-# Optional second backend (see docs/design-decisions.md, ADR-002).
-torch = ["torch>=2.2"]
+# Reference implementation used only to cross-check the hand-written tokenizer
+# (bench/diagnostics/tokenizer_parity.py). Not a runtime dependency: nanoinfer
+# imports nothing from Hugging Face at runtime.
+parity = ["tokenizers>=0.20"]
 
 [project.scripts]
 nanoinfer = "nanoinfer.cli:main"

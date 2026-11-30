@@ -66,6 +66,12 @@ class RunResult:
     request_seconds: list[float] = field(default_factory=list)
     peak_kv_blocks: int = 0
     total_kv_blocks: int = 0
+    # Proof that a measured arm really started cold: a repeat that silently
+    # adopted a prefix cached by the previous repetition would look 20x faster
+    # (see the cold-cache helper in main). Non-zero on the cold arms means the
+    # harness is lying, so the numbers are recorded next to the timing.
+    prefix_cache_hits: int = 0
+    prefix_cache_tokens_saved: int = 0
 
     @property
     def total_output_tokens(self) -> int:
@@ -99,6 +105,18 @@ class RunResult:
     def itl_p95(self) -> float:
         return self._p(self.itls, 0.95)
 
+    @property
+    def decode_throughput(self) -> float:
+        """Steady-state decode rate implied by mean ITL: one token per ITL per stream.
+
+        ``throughput`` above is end-to-end and therefore includes prefill. For a
+        single stream this is ``1 / itl_mean``; each concurrently decoding stream
+        contributes one token per ITL, so the aggregate is
+        ``concurrency / itl_mean``. (Deliberately not ``num_requests``: the serial
+        arm serves eight requests one after another, and that is concurrency 1.)
+        """
+        return self.concurrency / self.itl_mean if self.itl_mean else 0.0
+
     def as_row(self) -> dict[str, float | int | str]:
         return {
             "name": self.name,
@@ -109,6 +127,7 @@ class RunResult:
             "total_output_tokens": self.total_output_tokens,
             "wall_seconds": round(self.wall_seconds, 3),
             "throughput_tok_s": round(self.throughput, 2),
+            "decode_tok_s": round(self.decode_throughput, 2),
             "ttft_mean_ms": round(1000 * self.ttft_mean, 1),
             "ttft_p95_ms": round(1000 * self.ttft_p95, 1),
             "itl_mean_ms": round(1000 * self.itl_mean, 1),
@@ -118,7 +137,58 @@ class RunResult:
             else 0.0,
             "kv_peak_blocks": self.peak_kv_blocks,
             "kv_total_blocks": self.total_kv_blocks,
+            "prefix_cache_hits": self.prefix_cache_hits,
+            "prefix_cache_saved_tokens": self.prefix_cache_tokens_saved,
         }
+
+
+@dataclass
+class Measurement:
+    """A median run plus the spread of the repeats behind it.
+
+    A single number from a shared machine is not a measurement, it is an anecdote:
+    the same configuration here has varied by 40% between minutes. Every reported
+    point therefore carries the run count and the min/max of its repeats, so the
+    reader can see how much of an observed difference is just noise.
+    """
+
+    run: RunResult
+    runs: int
+    throughput_min: float
+    throughput_max: float
+    ttft_mean_min_ms: float
+    ttft_mean_max_ms: float
+
+    @property
+    def spread(self) -> dict[str, float | int]:
+        return {
+            "runs": self.runs,
+            "throughput_min_tok_s": round(self.throughput_min, 2),
+            "throughput_max_tok_s": round(self.throughput_max, 2),
+            "ttft_mean_min_ms": round(self.ttft_mean_min_ms, 1),
+            "ttft_mean_max_ms": round(self.ttft_mean_max_ms, 1),
+        }
+
+    def as_row(self) -> dict[str, float | int | str]:
+        return {**self.run.as_row(), **self.spread}
+
+
+@dataclass
+class PairedMeasurement:
+    """Two arms measured back-to-back, with the ratio computed per repetition.
+
+    Comparing arms measured minutes apart is how a 1.9x-faster baseline appears
+    out of drift rather than out of batching. Each repetition here runs the two
+    arms adjacently (and alternates their order), then the ratio is taken *within*
+    the repetition; the reported ratio is the median of those paired ratios.
+    """
+
+    baseline: Measurement
+    improved: Measurement
+    ratio_median: float
+    ratio_min: float
+    ratio_max: float
+    pairs: int
 
 
 class Collector:
@@ -223,6 +293,8 @@ def run_concurrent(
     # peak_allocated is a lifetime high-water mark; reset it so each row reports
     # this run's peak rather than a value inherited from earlier experiments.
     engine.allocator.peak_allocated = engine.allocator.num_used_blocks
+    hits_before = engine.scheduler.num_prefix_cache_hits
+    saved_before = engine.scheduler.prefix_cache_tokens_saved
     collector = Collector(len(prompts))
     params = SamplingParams(temperature=temperature, max_tokens=max_tokens, ignore_eos=True)
     start = time.perf_counter()
@@ -230,7 +302,7 @@ def run_concurrent(
         collector.note_submit(index)
         engine.add_request(prompt, params, request_id=f"{name}-{index}", sink=collector.sink(index))
     collector.drain()
-    return collector.build_result(
+    result = collector.build_result(
         name,
         concurrency=len(prompts),
         prompt_tokens=len(prompts[0]),
@@ -239,6 +311,9 @@ def run_concurrent(
         start=start,
         engine=engine,
     )
+    result.prefix_cache_hits = engine.scheduler.num_prefix_cache_hits - hits_before
+    result.prefix_cache_tokens_saved = engine.scheduler.prefix_cache_tokens_saved - saved_before
+    return result
 
 
 def run_sequential(
@@ -246,6 +321,8 @@ def run_sequential(
 ) -> RunResult:
     """Serve one request at a time — the naive server baseline."""
     engine.allocator.peak_allocated = engine.allocator.num_used_blocks
+    hits_before = engine.scheduler.num_prefix_cache_hits
+    saved_before = engine.scheduler.prefix_cache_tokens_saved
     params = SamplingParams(temperature=0.0, max_tokens=max_tokens, ignore_eos=True)
     ttfts: list[float] = []
     itls: list[float] = []
@@ -281,6 +358,8 @@ def run_sequential(
         request_seconds=request_seconds,
         peak_kv_blocks=int(stats["peak_allocated"]),
         total_kv_blocks=int(stats["num_blocks"]),
+        prefix_cache_hits=engine.scheduler.num_prefix_cache_hits - hits_before,
+        prefix_cache_tokens_saved=engine.scheduler.prefix_cache_tokens_saved - saved_before,
     )
 
 
@@ -319,7 +398,7 @@ def write_csv(rows: list[dict], path: Path) -> None:
             if key not in columns:
                 columns.append(key)
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = __import__("csv").DictWriter(handle, fieldnames=columns, restval="")
+        writer = __import__("csv").DictWriter(handle, fieldnames=columns, restval="", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -336,17 +415,75 @@ def print_table(rows: list[dict], title: str) -> None:
         print("  ".join(f"{row[c]:>16.2f}" if isinstance(row[c], float) else f"{row[c]:>16}" for c in columns))
 
 
-def median_of(factory, repeats: int) -> RunResult:
-    """Run a workload several times and keep the median-throughput run.
+def repeat(factory, repeats: int, *, key=lambda result: result.throughput) -> Measurement:
+    """Run a workload several times and keep the median run, with its spread.
 
-    This machine is a shared VM: single runs of the same configuration varied by
-    up to 40% (e.g. concurrency 8 measured 38.1 and 54.3 tok/s minutes apart), so
-    publishing one sample would be dishonest. Taking the median of N runs keeps
-    the reported number representative without cherry-picking the best.
+    This machine is a shared VM: the same configuration has varied by up to 40%
+    between runs (concurrency 8 measured 38.1 and 54.3 tok/s minutes apart), so
+    publishing one sample would be dishonest. The median is reported together with
+    the min/max of the repeats -- a difference smaller than that band is noise.
     """
     results = [factory() for _ in range(max(1, repeats))]
-    ordered = sorted(results, key=lambda result: result.throughput)
-    return ordered[len(ordered) // 2]
+    ordered = sorted(results, key=key)
+    return Measurement(
+        run=ordered[len(ordered) // 2],
+        runs=len(results),
+        throughput_min=min(result.throughput for result in results),
+        throughput_max=max(result.throughput for result in results),
+        ttft_mean_min_ms=1000 * min(result.ttft_mean for result in results),
+        ttft_mean_max_ms=1000 * max(result.ttft_mean for result in results),
+    )
+
+
+def paired_repeat(
+    baseline_factory,
+    improved_factory,
+    repeats: int,
+    *,
+    metric,
+) -> PairedMeasurement:
+    """Measure two arms back-to-back and take the ratio within each repetition.
+
+    Running the serial arm and the batched arm minutes apart lets machine drift
+    masquerade as a batching win. Here the arms are adjacent in time and their
+    order alternates per repetition, so drift hits both arms equally and the
+    reported ratio is the median of the per-repetition ratios.
+    """
+    baseline_runs: list[RunResult] = []
+    improved_runs: list[RunResult] = []
+    ratios: list[float] = []
+    for index in range(max(1, repeats)):
+        if index % 2 == 0:
+            baseline = baseline_factory()
+            improved = improved_factory()
+        else:
+            improved = improved_factory()
+            baseline = baseline_factory()
+        baseline_runs.append(baseline)
+        improved_runs.append(improved)
+        denominator = metric(improved)
+        if denominator:
+            ratios.append(metric(baseline) / denominator)
+
+    def summarise(runs: list[RunResult], key) -> Measurement:
+        ordered = sorted(runs, key=key)
+        return Measurement(
+            run=ordered[len(ordered) // 2],
+            runs=len(runs),
+            throughput_min=min(result.throughput for result in runs),
+            throughput_max=max(result.throughput for result in runs),
+            ttft_mean_min_ms=1000 * min(result.ttft_mean for result in runs),
+            ttft_mean_max_ms=1000 * max(result.ttft_mean for result in runs),
+        )
+
+    return PairedMeasurement(
+        baseline=summarise(baseline_runs, metric),
+        improved=summarise(improved_runs, metric),
+        ratio_median=statistics.median(ratios) if ratios else 0.0,
+        ratio_min=min(ratios) if ratios else 0.0,
+        ratio_max=max(ratios) if ratios else 0.0,
+        pairs=len(ratios),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -377,6 +514,32 @@ def main(argv: list[str] | None = None) -> int:
     print(f"loaded in {time.perf_counter() - load_start:.2f}s")
     engine.start()
 
+    def cold_concurrent(name: str, prompts: list[list[int]], tokens: int) -> RunResult:
+        """Measure from a cold prefix cache.
+
+        Repeating a point with prefix caching enabled silently measures a
+        *warm-cache* run: the first repetition pays the prefill, the second adopts
+        it and looks an order of magnitude faster, and the median then reports the
+        warm number. Clearing the cache before every measured arm keeps repeats
+        comparable (``prefix_cache_saved_tokens`` in the CSV proves it was 0).
+        """
+        engine.allocator.clear_cache()
+        if engine.allocator.num_used_blocks:
+            raise RuntimeError(
+                f"{engine.allocator.num_used_blocks} KV block(s) still live before a "
+                "measured arm; the previous run leaked"
+            )
+        return run_concurrent(engine, name, prompts, tokens)
+
+    def cold_sequential(name: str, prompts: list[list[int]], tokens: int) -> RunResult:
+        engine.allocator.clear_cache()
+        if engine.allocator.num_used_blocks:
+            raise RuntimeError(
+                f"{engine.allocator.num_used_blocks} KV block(s) still live before a "
+                "measured arm; the previous run leaked"
+            )
+        return run_sequential(engine, name, prompts, tokens)
+
     max_tokens = 24 if args.quick else args.max_tokens
     concurrency_levels = [1, 2, 4] if args.quick else [1, 2, 4, 8, 16]
     repeats = 1 if args.quick else max(1, args.repeat)
@@ -391,34 +554,49 @@ def main(argv: list[str] | None = None) -> int:
         rows = []
         for concurrency in concurrency_levels:
             prompts = [make_prompt(32, seed=seed) for seed in range(concurrency)]
-            result = median_of(
-                lambda c=concurrency, p=prompts: run_concurrent(engine, f"concurrency-{c}", p, max_tokens),
+            measurement = repeat(
+                lambda c=concurrency, p=prompts: cold_concurrent(
+                    f"concurrency-{c}", p, max_tokens
+                ),
                 repeats,
             )
-            row = result.as_row()
-            row["repeats"] = repeats
-            rows.append(row)
+            rows.append(measurement.as_row())
+            run = measurement.run
             print(
-                f"  concurrency {concurrency:2d}: {result.throughput:6.1f} tok/s "
-                f"(ttft {1000 * result.ttft_mean:6.0f} ms, itl {1000 * result.itl_mean:5.0f} ms)"
+                f"  concurrency {concurrency:2d}: {run.throughput:6.1f} tok/s "
+                f"[{measurement.throughput_min:.1f}-{measurement.throughput_max:.1f}] "
+                f"(ttft {1000 * run.ttft_mean:6.0f} ms, itl {1000 * run.itl_mean:5.0f} ms)"
             )
         all_rows["throughput_vs_concurrency"] = rows
-        print_table(rows, f"Throughput vs concurrency (median of {repeats} runs)")
+        print_table(rows, f"Throughput vs concurrency (median of {repeats}, spread in CSV)")
 
         # ---- 2. continuous batching vs serial ---------------------------------
         num_requests = 3 if args.quick else 8
         prompts = [make_prompt(32, seed=seed) for seed in range(num_requests)]
-        serial = median_of(lambda: run_sequential(engine, "serial", prompts, max_tokens), 1 if args.quick else 2)
-        batched = median_of(lambda: run_concurrent(engine, "batched", prompts, max_tokens), repeats)
-        speedup = serial.wall_seconds / batched.wall_seconds if batched.wall_seconds else 0.0
+        paired = paired_repeat(
+            lambda: cold_sequential("serial", prompts, max_tokens),
+            lambda: cold_concurrent("batched", prompts, max_tokens),
+            repeats,
+            metric=lambda result: result.wall_seconds,
+        )
+        serial, batched = paired.baseline, paired.improved
         print(
-            f"\nSerial:  {serial.wall_seconds:6.2f}s ({serial.throughput:6.1f} tok/s)\n"
-            f"Batched: {batched.wall_seconds:6.2f}s ({batched.throughput:6.1f} tok/s)\n"
-            f"Speedup: {speedup:.2f}x at concurrency {num_requests}"
+            f"\nSerial:  {serial.run.wall_seconds:6.2f}s ({serial.run.throughput:6.1f} tok/s)\n"
+            f"Batched: {batched.run.wall_seconds:6.2f}s ({batched.run.throughput:6.1f} tok/s)\n"
+            f"Speedup: {paired.ratio_median:.2f}x "
+            f"[{paired.ratio_min:.2f}-{paired.ratio_max:.2f}] "
+            f"at concurrency {num_requests} ({paired.pairs} paired runs)"
         )
         all_rows["serial_vs_batched"] = [
             {**serial.as_row(), "mode": "serial"},
-            {**batched.as_row(), "mode": "continuous_batching", "speedup_vs_serial": round(speedup, 2)},
+            {
+                **batched.as_row(),
+                "mode": "continuous_batching",
+                "speedup_median": round(paired.ratio_median, 2),
+                "speedup_min": round(paired.ratio_min, 2),
+                "speedup_max": round(paired.ratio_max, 2),
+                "pairs": paired.pairs,
+            },
         ]
 
         # ---- 3. TTFT vs prompt length ----------------------------------------
@@ -426,45 +604,80 @@ def main(argv: list[str] | None = None) -> int:
         rows = []
         prompt_lengths = [16, 64, 256] if args.quick else [16, 64, 256, 1024]
         for length in prompt_lengths:
-            result = run_concurrent(engine, f"prefill-{length}", [make_prompt(length, seed=length)], 8)
-            row = result.as_row()
+            measurement = repeat(
+                lambda length=length: cold_concurrent(
+                    f"prefill-{length}", [make_prompt(length, seed=length)], 8
+                ),
+                repeats,
+                key=lambda result: result.ttft_mean,
+            )
+            row = measurement.as_row()
             # Prefill throughput: prompt tokens processed per second of TTFT.
-            row["prefill_tok_s"] = round(length / result.ttft_mean, 1) if result.ttft_mean else 0.0
+            ttft = measurement.run.ttft_mean
+            row["prefill_tok_s"] = round(length / ttft, 1) if ttft else 0.0
+            row["prefill_tok_s_min"] = (
+                round(length / (measurement.ttft_mean_max_ms / 1000), 1)
+                if measurement.ttft_mean_max_ms
+                else 0.0
+            )
+            row["prefill_tok_s_max"] = (
+                round(length / (measurement.ttft_mean_min_ms / 1000), 1)
+                if measurement.ttft_mean_min_ms
+                else 0.0
+            )
             rows.append(row)
             print(
-                f"  prompt {length:5d} tokens: ttft {1000 * result.ttft_mean:7.1f} ms "
-                f"({row['prefill_tok_s']:7.1f} prefill tok/s, 8 output tokens)"
+                f"  prompt {length:5d} tokens: ttft {1000 * ttft:7.1f} ms "
+                f"({row['prefill_tok_s']:7.1f} prefill tok/s, 8 output tokens, "
+                f"{measurement.runs} runs)"
             )
         all_rows["ttft_vs_prompt_length"] = rows
         print_table(rows, "TTFT vs prompt length (concurrency 1)")
 
         # ---- 4. prefix caching -----------------------------------------------
+        # Both arms run the same eight prompts; the paired repetitions alternate
+        # arms so the ratio is not contaminated by machine drift. The ON arm warms
+        # the cache with one request first, which models a shared system prompt
+        # that is already resident -- the seven other requests then adopt it.
         engine.config.max_num_seqs = 8
         shared = make_prompt(512, seed=7)
         prompts = [make_prompt(512, prefix=shared, seed=100 + index) for index in range(8)]
-        engine.config.enable_prefix_caching = True
-        engine.allocator.enable_prefix_caching = True
-        run_concurrent(engine, "prefix-warm", [shared], 8)  # populate the cache
-        with_cache = run_concurrent(engine, "prefix-on", prompts, 16)
 
-        engine.config.enable_prefix_caching = False
-        engine.allocator.enable_prefix_caching = False
-        without_cache = run_concurrent(engine, "prefix-off", prompts, 16)
-        engine.config.enable_prefix_caching = True
-        engine.allocator.enable_prefix_caching = True
+        def cache_off_run() -> RunResult:
+            engine.allocator.clear_cache()
+            engine.config.enable_prefix_caching = False
+            engine.allocator.enable_prefix_caching = False
+            return run_concurrent(engine, "prefix-off", prompts, 16)
 
-        saved = 512 * 8  # at most one cached block-prefix per request
+        def cache_on_run() -> RunResult:
+            engine.allocator.clear_cache()
+            engine.config.enable_prefix_caching = True
+            engine.allocator.enable_prefix_caching = True
+            run_concurrent(engine, "prefix-warm", [shared], 8)
+            return run_concurrent(engine, "prefix-on", prompts, 16)
+
+        paired = paired_repeat(
+            cache_off_run, cache_on_run, repeats, metric=lambda result: result.ttft_mean
+        )
+        without_cache, with_cache = paired.baseline, paired.improved
         print(
-            f"\nprefix cache ON : ttft {1000 * with_cache.ttft_mean:7.1f} ms, "
-            f"{with_cache.throughput:6.1f} tok/s\n"
-            f"prefix cache OFF: ttft {1000 * without_cache.ttft_mean:7.1f} ms, "
-            f"{without_cache.throughput:6.1f} tok/s\n"
-            f"TTFT improvement: {without_cache.ttft_mean / with_cache.ttft_mean:.2f}x "
-            f"(<= {saved} prefill tokens skipped)"
+            f"\nprefix cache ON : ttft {1000 * with_cache.run.ttft_mean:7.1f} ms, "
+            f"{with_cache.run.throughput:6.1f} tok/s\n"
+            f"prefix cache OFF: ttft {1000 * without_cache.run.ttft_mean:7.1f} ms, "
+            f"{without_cache.run.throughput:6.1f} tok/s\n"
+            f"TTFT improvement: {paired.ratio_median:.2f}x "
+            f"[{paired.ratio_min:.2f}-{paired.ratio_max:.2f}] over {paired.pairs} paired runs"
         )
         all_rows["prefix_cache"] = [
             {**without_cache.as_row(), "mode": "disabled"},
-            {**with_cache.as_row(), "mode": "enabled"},
+            {
+                **with_cache.as_row(),
+                "mode": "enabled",
+                "ttft_speedup_median": round(paired.ratio_median, 2),
+                "ttft_speedup_min": round(paired.ratio_min, 2),
+                "ttft_speedup_max": round(paired.ratio_max, 2),
+                "pairs": paired.pairs,
+            },
         ]
 
         environment = environment_report(engine, args.model_dir)
@@ -473,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for name, rows in all_rows.items():
         write_csv(rows, out_dir / f"{name}.csv")
-    (out_dir / "environment.json").write_text(json.dumps(environment, indent=2), encoding="utf-8")
+    (out_dir / "environment.json").write_text(json.dumps(environment, indent=2), encoding="utf-8", newline="\n")
     print(f"\nwrote CSV + environment.json to {out_dir}")
 
     if not args.no_plots:

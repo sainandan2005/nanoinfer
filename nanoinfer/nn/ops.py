@@ -15,23 +15,22 @@ _F32 = np.float32
 
 #: Below this many rows, calling GEMV per row beats one skinny GEMM.
 #:
-#: Measured on a 12-vCPU box with 2 BLAS threads, a raw (rows, 576) @ (576, 1536):
-#:     2 rows: 0.394 ms as one GEMM vs 0.150 ms as two GEMVs
-#:     8 rows: 0.345 ms vs 0.643 ms   <- raw-matmul crossover
-#:    32 rows: 0.667 ms vs 3.097 ms
+#: Measured on a 12-vCPU box with 2 BLAS threads, whole-model decode of
+#: SmolLM2-135M from a 64-token history (ms per step for the whole batch, median
+#: of 7 runs, both paths forced; raw data in
+#: ``bench/results/microbench_gemv.csv``):
 #:
-#: Whole-model decode favours the GEMV path for longer than the raw matmul does,
-#: because a GEMM amortises a single weight read across all rows while the GEMV
-#: loop re-reads the weights per row. Measured whole-model (SmolLM2-135M, 64-token
-#: history, ms per step for the whole batch):
+#:     batch:      1      2      3      4      6      8     12     16     32
+#:     GEMV:    30.1   51.5   67.9   83.2  111.8  137.1  187.5  237.8  438.1
+#:     GEMM:    30.5   74.6   79.9   83.3  101.4   84.2  111.1  111.4  156.8
 #:
-#:     batch:      1     2     3     4     6     8    12    16    32
-#:     GEMV:    26.8  47.8  65.4 103.6 154.2 130.5 199.8 179.0 285.4
-#:     GEMM:    26.6  83.8 130.7 135.4 170.7 143.1 174.4 192.9 260.9
-#:
-#: so the dispatch threshold is 8, not 6: below it the per-row path is worth up to
-#: 1.75x at low concurrency; above it the shared weight read wins.
-_GEMV_ROW_THRESHOLD = 8
+#: GEMV wins clearly at 2-3 rows (1.45x at 2), ties at 4, and loses from 6 rows
+#: up (137 vs 84 ms at 8: the per-row path re-reads 538 MB of weights once per
+#: row). Hence the threshold is 4. An earlier, noisier corpus put it at 8, which
+#: made 8 concurrent sequences take the slow path -- worth ~1.5x decode
+#: throughput at that concurrency. Re-run
+#: ``bench/diagnostics/profile.py --only gemv`` after touching this.
+_GEMV_ROW_THRESHOLD = 4
 
 
 def linear(x: np.ndarray, weight: np.ndarray, bias: np.ndarray | None = None) -> np.ndarray:

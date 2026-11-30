@@ -1,5 +1,5 @@
-name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,prefill_tok_s
-prefill-16,1,1,16,8,8,0.399,20.08,143.5,143.5,36.4,40.1,398.2,114,1024,111.5
-prefill-64,1,1,64,8,8,0.631,12.67,348.3,348.3,40.4,43.3,631.2,114,1024,183.8
-prefill-256,1,1,256,8,8,1.623,4.93,1258.3,1258.3,52.1,70.8,1622.9,114,1024,203.5
-prefill-1024,1,1,1024,8,8,6.968,1.15,6411.0,6411.0,79.5,116.8,6967.9,152,1024,159.7
+name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,decode_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,prefix_cache_hits,prefix_cache_saved_tokens,runs,throughput_min_tok_s,throughput_max_tok_s,ttft_mean_min_ms,ttft_mean_max_ms,prefill_tok_s,prefill_tok_s_min,prefill_tok_s_max
+prefill-16,1,1,16,8,8,0.23,34.76,42.21,64.1,64.1,23.7,24.7,230.0,2,1024,0,0,3,34.51,35.35,62.6,64.8,249.5,247.1,255.5
+prefill-64,1,1,64,8,8,0.324,24.68,40.56,151.4,151.4,24.7,26.1,324.0,5,1024,0,0,3,23.82,25.48,142.5,162.1,422.8,394.9,449.0
+prefill-256,1,1,256,8,8,0.799,10.02,35.5,601.3,601.3,28.2,29.2,798.5,17,1024,0,0,3,9.87,10.14,597.9,605.9,425.8,422.5,428.1
+prefill-1024,1,1,1024,8,8,3.664,2.18,24.59,3379.5,3379.5,40.7,43.2,3664.2,65,1024,0,0,3,2.18,2.18,3368.5,3390.9,303.0,302.0,304.0

@@ -183,6 +183,29 @@ def test_release_is_idempotent_and_frees_everything():
     assert allocator.num_used_blocks == 0
 
 
+def test_clear_cache_drops_only_cache_owned_blocks():
+    allocator = BlockAllocator(num_blocks=16, block_size=4)
+    shared = BlockTable(allocator, list(range(8)))
+    shared.ensure_capacity(8)
+    shared.num_computed_tokens = 8
+    shared.publish_computed_blocks()
+    assert allocator.num_cached_blocks == 2
+
+    live = BlockTable(allocator, list(range(8)))
+    assert live.register_prefix() == 4  # adopts the first block (cache + live)
+    shared.release()
+
+    dropped = allocator.clear_cache()
+    assert dropped == 1  # only the cache-only block goes back to the pool
+    assert allocator.num_cached_blocks == 1
+    assert live.num_blocks == 1  # the live reference is untouched
+    assert allocator.num_used_blocks == 1  # the one block both share
+
+    live.release()
+    assert allocator.clear_cache() == 1
+    assert allocator.num_used_blocks == 0
+
+
 def test_recompute_reset_keeps_tokens():
     allocator = BlockAllocator(num_blocks=16, block_size=4)
     tokens = list(range(10))

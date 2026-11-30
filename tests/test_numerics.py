@@ -219,3 +219,94 @@ def test_rejects_zero_length_row(config, weights, config_engine, tokens):
         batch.seq_lens = np.asarray([0, 4], dtype=np.int32)
         batch.slot_index = np.zeros((2, 4), dtype=np.int32)
         batch.__post_init__()
+
+
+# -- primitive reference checks ----------------------------------------------
+# The rest of this file compares two paths through the same code, so a
+# self-consistently wrong primitive is invisible to it. A mutation test proved
+# that flipping the RoPE signs passed the whole suite; the checks below compare
+# against formulas written out independently, in float64.
+
+
+def _rope_literal_reference(
+    x: np.ndarray, positions: np.ndarray, head_dim: int, theta: float = 10000.0
+) -> np.ndarray:
+    """The Llama rotation written out per element, the way a paper defines it."""
+    values = np.asarray(x, dtype=np.float64)
+    out = np.empty_like(values)
+    half = head_dim // 2
+    inverse_frequency = 1.0 / (
+        theta ** (np.arange(0, head_dim, 2, dtype=np.float64) / head_dim)
+    )
+    for row, position in enumerate(positions):
+        angle = float(position) * inverse_frequency
+        cos, sin = np.cos(angle), np.sin(angle)
+        first = values[row, :, :half]
+        second = values[row, :, half:]
+        out[row, :, :half] = first * cos - second * sin
+        out[row, :, half:] = first * sin + second * cos
+    return out
+
+
+def test_rope_matches_literal_reference():
+    """Catches a sign flip: cos*x1 + sin*x2 would be a rotation the wrong way."""
+    rng = np.random.default_rng(3)
+    head_dim = 8
+    rope = RotaryEmbedding(head_dim, max_position_embeddings=64)
+    x = rng.normal(size=(5, 2, head_dim)).astype(np.float32)
+    positions = np.asarray([0, 1, 2, 7, 31])
+
+    cos, sin = rope.cos_sin(positions)
+    actual = rope.apply(x.copy(), cos, sin)
+    expected = _rope_literal_reference(x, positions, head_dim)
+    assert np.max(np.abs(actual - expected)) < 1e-5
+
+
+def test_rope_attention_score_depends_only_on_relative_position():
+    """q_m . k_n must be a function of (n - m), not of the absolute positions."""
+    rng = np.random.default_rng(11)
+    head_dim = 8
+    rope = RotaryEmbedding(head_dim, max_position_embeddings=512)
+    q_base = rng.normal(size=(1, 1, head_dim)).astype(np.float32)
+    k_base = rng.normal(size=(1, 1, head_dim)).astype(np.float32)
+
+    def score(m: int, n: int) -> float:
+        positions = np.asarray([m])
+        cos, sin = rope.cos_sin(positions)
+        q = rope.apply(q_base.copy(), cos, sin)
+        cos_n, sin_n = rope.cos_sin(np.asarray([n]))
+        k = rope.apply(k_base.copy(), cos_n, sin_n)
+        return float(np.sum(q * k))
+
+    reference = score(0, 5)
+    assert np.isclose(score(3, 8), reference, atol=1e-4)
+    assert np.isclose(score(100, 105), reference, atol=1e-4)
+    assert not np.isclose(score(0, 6), reference, atol=1e-4)
+
+
+def test_linear_gemv_and_gemm_paths_agree():
+    """The GEMV/GEMM dispatch is a speed choice: it must not change the answer.
+
+    README claimed these paths agree but nothing tested it; a wrong dispatch
+    (mixing up the transpose, or dropping the bias on one path) would only show up
+    as subtly different logits at low concurrency.
+    """
+    import nanoinfer.nn.ops as ops
+
+    rng = np.random.default_rng(21)
+    weight = rng.normal(size=(24, 8)).astype(np.float32)
+    bias = rng.normal(size=24).astype(np.float32)
+    original = ops._GEMV_ROW_THRESHOLD
+    try:
+        for rows in range(1, 10):
+            x = rng.normal(size=(rows, 8)).astype(np.float32)
+            ops._GEMV_ROW_THRESHOLD = 0  # force one GEMM
+            gemm = ops.linear(x, weight)
+            gemm_bias = ops.linear(x, weight, bias)
+            ops._GEMV_ROW_THRESHOLD = 99  # force one GEMV per row
+            gemv = ops.linear(x, weight)
+            gemv_bias = ops.linear(x, weight, bias)
+            assert np.allclose(gemv, gemm, atol=1e-5), f"rows={rows}"
+            assert np.allclose(gemv_bias, gemm_bias, atol=1e-5), f"rows={rows}"
+    finally:
+        ops._GEMV_ROW_THRESHOLD = original

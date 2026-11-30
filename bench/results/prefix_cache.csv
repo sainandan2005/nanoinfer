@@ -1,3 +1,3 @@
-name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,mode
-prefix-off,8,8,512,16,128,22.233,5.76,18038.0,18038.3,279.6,302.6,22232.6,446,1024,disabled
-prefix-on,8,8,512,16,128,5.149,24.86,970.5,971.1,278.5,330.9,5147.8,197,1024,enabled
+name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,decode_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,prefix_cache_hits,prefix_cache_saved_tokens,runs,throughput_min_tok_s,throughput_max_tok_s,ttft_mean_min_ms,ttft_mean_max_ms,mode,ttft_speedup_median,ttft_speedup_min,ttft_speedup_max,pairs
+prefix-off,8,8,512,16,128,12.974,9.87,60.28,10983.1,10983.2,132.7,152.0,12973.7,264,1024,0,0,3,9.8,9.88,10947.9,11097.0,disabled,,,,
+prefix-on,8,8,512,16,128,2.35,54.48,63.11,446.9,447.0,126.8,143.6,2348.4,48,1024,8,3968,3,54.48,55.62,444.9,449.9,enabled,24.61,24.58,24.67,3

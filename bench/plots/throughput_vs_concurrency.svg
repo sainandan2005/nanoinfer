@@ -3,28 +3,26 @@
 <text x="66" y="24" font-size="15" font-weight="600" fill="#111827">Aggregate throughput vs concurrency</text>
 <line x1="66" y1="328.0" x2="622" y2="328.0" stroke="#e5e7eb" stroke-width="1"/>
 <text x="58" y="332.0" font-size="11" fill="#6b7280" text-anchor="end">0</text>
-<line x1="66" y1="257.0" x2="622" y2="257.0" stroke="#e5e7eb" stroke-width="1"/>
-<text x="58" y="261.0" font-size="11" fill="#6b7280" text-anchor="end">20</text>
-<line x1="66" y1="186.0" x2="622" y2="186.0" stroke="#e5e7eb" stroke-width="1"/>
-<text x="58" y="190.0" font-size="11" fill="#6b7280" text-anchor="end">40</text>
-<line x1="66" y1="115.0" x2="622" y2="115.0" stroke="#e5e7eb" stroke-width="1"/>
-<text x="58" y="119.0" font-size="11" fill="#6b7280" text-anchor="end">60</text>
+<line x1="66" y1="233.3" x2="622" y2="233.3" stroke="#e5e7eb" stroke-width="1"/>
+<text x="58" y="237.3" font-size="11" fill="#6b7280" text-anchor="end">50</text>
+<line x1="66" y1="138.7" x2="622" y2="138.7" stroke="#e5e7eb" stroke-width="1"/>
+<text x="58" y="142.7" font-size="11" fill="#6b7280" text-anchor="end">100</text>
 <line x1="66" y1="44.0" x2="622" y2="44.0" stroke="#e5e7eb" stroke-width="1"/>
-<text x="58" y="48.0" font-size="11" fill="#6b7280" text-anchor="end">80</text>
+<text x="58" y="48.0" font-size="11" fill="#6b7280" text-anchor="end">150</text>
 <line x1="66" y1="44" x2="66" y2="328" stroke="#9ca3af"/>
 <line x1="66" y1="328" x2="622" y2="328" stroke="#9ca3af"/>
 <text x="16" y="186.0" font-size="11" fill="#374151" transform="rotate(-90 16 186.0)" text-anchor="middle">output tokens / second</text>
 <text x="99.4" y="390" font-size="11" fill="#374151" text-anchor="middle">1</text>
-<text x="132.0" y="390" font-size="11" fill="#374151" text-anchor="middle">2</text>
-<text x="197.2" y="390" font-size="11" fill="#374151" text-anchor="middle">4</text>
-<text x="327.7" y="390" font-size="11" fill="#374151" text-anchor="middle">8</text>
+<text x="221.7" y="390" font-size="11" fill="#374151" text-anchor="middle">2</text>
+<text x="344.0" y="390" font-size="11" fill="#374151" text-anchor="middle">4</text>
+<text x="466.3" y="390" font-size="11" fill="#374151" text-anchor="middle">8</text>
 <text x="588.6" y="390" font-size="11" fill="#374151" text-anchor="middle">16</text>
-<text x="344.0" y="372" font-size="11" fill="#374151" text-anchor="middle">concurrent sequences</text>
-<polyline points="99.4,212.8 132.0,228.3 197.2,209.1 327.7,191.8 588.6,66.7" fill="none" stroke="#2563eb" stroke-width="2"/>
-<circle cx="99.4" cy="212.8" r="3.2" fill="#2563eb"/>
-<circle cx="132.0" cy="228.3" r="3.2" fill="#2563eb"/>
-<circle cx="197.2" cy="209.1" r="3.2" fill="#2563eb"/>
-<circle cx="327.7" cy="191.8" r="3.2" fill="#2563eb"/>
-<circle cx="588.6" cy="66.7" r="3.2" fill="#2563eb"/>
-<text x="66" y="58" font-size="11" fill="#6b7280">3 runs per point, median kept</text>
+<text x="344.0" y="372" font-size="11" fill="#374151" text-anchor="middle">concurrent sequences (doubling)</text>
+<polyline points="99.4,255.4 221.7,242.6 344.0,221.7 466.3,146.7 588.6,69.6" fill="none" stroke="#2563eb" stroke-width="2"/>
+<circle cx="99.4" cy="255.4" r="3.2" fill="#2563eb"/>
+<circle cx="221.7" cy="242.6" r="3.2" fill="#2563eb"/>
+<circle cx="344.0" cy="221.7" r="3.2" fill="#2563eb"/>
+<circle cx="466.3" cy="146.7" r="3.2" fill="#2563eb"/>
+<circle cx="588.6" cy="69.6" r="3.2" fill="#2563eb"/>
+<text x="66" y="58" font-size="11" fill="#6b7280">median of 3 runs per point; last point 136.18-137.57 tok/s across runs</text>
 </svg>

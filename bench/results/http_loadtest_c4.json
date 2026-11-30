@@ -1,0 +1,15 @@
+{
+  "base_url": "http://127.0.0.1:8011/v1",
+  "model": "smollm2-135m",
+  "requests": 16,
+  "concurrency": 4,
+  "max_tokens": 32,
+  "prompt": "Explain continuous batching briefly.",
+  "errors": 0,
+  "wall_seconds": 10.893,
+  "throughput_tok_s": 47.0,
+  "latency_mean_ms": 2711.1,
+  "latency_p50_ms": 2716.4,
+  "latency_p95_ms": 2741.2,
+  "latency_max_ms": 2742.5
+}
