@@ -24,7 +24,7 @@ inference framework as a dependency:
   prefill, admission control and recompute preemption, samplers, one engine thread.
 * `api/` — OpenAI-compatible chat/completions endpoints with SSE streaming,
   cancellation, stop-string hold-back, Prometheus metrics, `/healthz` and `/stats`.
-* `bench/` — sweep harness, plotting, and diagnostics; `tests/` — 257 offline tests.
+* `bench/` — sweep harness, plotting, and diagnostics; `tests/` — 277 offline tests.
 
 The first benchmark sweep produced numbers that were later withdrawn (see §3). Two
 models were validated end to end: SmolLM2-135M-Instruct and Qwen2.5-0.5B-Instruct.
@@ -90,38 +90,69 @@ Prefix adoption is compared token-for-token against a cold engine.
 
 ## 4. Independent audit
 
-A later audit re-verified the repo from scratch (257 tests in 2.3 s, ruff clean,
+A later audit re-verified the repo from scratch (the full suite, ruff clean,
 every README table matched its CSV) and found remaining defects: one stale sampler
 claim, before/after numbers without a committed artifact, `nanoinfer info`
 under-reporting model size, stale numbers in code docstrings, and two filler test
 assertions. Those were fixed in `7e0ccc9`, including a new
 `bench/diagnostics/dispatch_ablation.py` whose CSV now backs the threshold story.
 
-## 5. What is still open
+## 5. Post-publication hardening
+
+After the repository went public with green CI, three follow-ups that had been
+listed as open were closed, each with its own committed artifact:
+
+* **Per-phase BLAS threading (ADR-10).** Decode-sized matmuls want 2 threads,
+  prefill-sized ones want more; the engine now chooses per forward pass. A paired
+  A/B measured 1,024-token-prompt TTFT 3,984 → 3,411 ms (-14%) with no decode
+  regression (`bench/results/blas_policy.csv`).
+* **Load shedding (ADR-15).** The admission queue is bounded; a full server now
+  answers 429 + `Retry-After` instead of accepting unbounded work. The new
+  open-loop harness showed the unbounded server accepted all 24 offered requests
+  and had p95 TTFT 4.5 s, while the bounded one shed 6 explicitly and had p95 TTFT
+  1.9 s (`bench/results/loadtest_*.json`, `docs/postmortem-overload.md`).
+* **External baseline.** llama.cpp on the same box and prompt is 2.33x faster at
+  matched f16 precision and 3.44x at Q8_0, with byte-identical output
+  (`bench/external/`). This is the first number in the repo that does not come
+  from the repo.
+* **Quantization reference (ADR-16).** Per-output-channel int8 measured on real
+  weights: 3.98x smaller, +0.23% cross-entropy, and **no CPU speedup** — the
+  honest result that motivates a GPU W8A16 kernel.
+
+## 6. What is still open
 
 Stated so that this document does not become another claim to audit:
 
-* **No external baseline.** There is no head-to-head against HF/PyTorch or
-  llama.cpp on the same box, so all speed comparisons are against this engine.
-* **CPU-only, fp32-only.** No GPU path, no quantization, no distributed serving.
-* **One BLAS thread policy for decode and prefill**; the measured trade-off is
-  documented but not implemented.
+* **No GPU path, no GPU quantization kernel, no distributed serving.** A Triton
+  W8A16 decode kernel is the next GPU story; it needs hardware this project does
+  not run on today. The int8 reference exists to give that kernel a correctness
+  and accuracy baseline.
 * **No real-checkpoint test in CI.** The suite uses a randomly initialised tiny
   model; real-model generation is a manual verification.
-* **No production traffic story.** The load test exists (`examples/http_loadtest.py`)
-  but capacity exhaustion and queue-depth shedding are not implemented.
+* **The external baseline is single-stream only.** Continuous batching, HTTP and
+  long context are not compared against llama.cpp, and it is one model on one
+  hybrid laptop CPU.
+* **Overload shedding is admission-only.** A request that is admitted and then
+  cannot grow its KV cache still surfaces as a 4xx/stream error rather than a
+  retryable 503; queue-age-based shedding and per-client limits are follow-ups in
+  the postmortem.
+* **Absolute performance drifts 20–40% between sessions** on this 15 W hybrid CPU;
+  the committed ratios are the stable quantities.
 * **Commit history is compressed**, for the reason at the top of this file.
 
-## 6. How to verify any claim here
+## 7. How to verify any claim here
 
 ```bash
-pytest -q                        # 257 offline tests
+pytest -q                        # the offline suite
 ruff check .                     # clean
 python bench/run_sweep.py --model-dir models/smollm2-135m --repeat 3
 python bench/diagnostics/profile.py --model-dir models/smollm2-135m
+python bench/diagnostics/blas_policy.py --model-dir models/smollm2-135m
 python bench/diagnostics/dispatch_ablation.py --model-dir models/smollm2-135m
 python bench/diagnostics/attention_cost.py --model-dir models/smollm2-135m
 python bench/diagnostics/sampler_cost.py --model-dir models/smollm2-135m
+python bench/diagnostics/quantization.py --model-dir models/smollm2-135m
+python bench/loadtest_openloop.py --base-url http://127.0.0.1:8000/v1 --rate 4 --duration 8
 python bench/diagnostics/tokenizer_parity.py --tokenizer-json <tokenizer.json>
 ```
 

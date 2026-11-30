@@ -62,10 +62,12 @@ admission, adopt blocks whose hashes match, and start prefill at the first miss.
 
 **Consequences.**
 * Measured on 8 requests sharing a 512-token preamble, 3 paired repetitions with
-  the cache warmed by one request first: TTFT 10.98 s → 0.447 s (**24.6x**,
-  range 24.58–24.67x) on SmolLM2-135M, and 26.96 s → 1.20 s (**22.4x**) on
-  Qwen2.5-0.5B — see `bench/results/prefix_cache.csv` and
-  `bench/results-qwen/prefix_cache.csv`.
+  the cache warmed by one request first: TTFT 10.72 s → 0.545 s (**19.1x**, range
+  18.79–19.69x) on SmolLM2-135M, and 20.93 s → 0.90 s (**23.2x**, range
+  21.78–24.52x) on Qwen2.5-0.5B — see `bench/results/prefix_cache.csv` and
+  `bench/results-qwen/prefix_cache.csv`. The ratio moved between sessions (an
+  earlier run measured 24.6x on a faster one) because both arms pay the same
+  machine-level slowdown; the committed CSV is the source of truth.
 * The chain is required for correctness: hashing a block's own tokens would let
   two different prefixes with a common suffix share KV, silently corrupting
   attention (`test_prefix_requires_matching_parent_chain`).
@@ -94,10 +96,10 @@ into chunks so prefill and decode share a step.
 
 **Consequences.**
 * Throughput scales with concurrency until memory-bandwidth-bound; measured on
-  this CPU, 8 requests × 32 tokens take 6.76 s serially versus 2.65 s with
-  continuous batching (**2.54x**, paired repetitions, range 2.12–2.58x) — see
-  `bench/results/serial_vs_batched.csv`. Single-stream throughput grows from 38 to
-  136 tok/s between 1 and 16 concurrent sequences.
+  this CPU, 8 requests × 32 tokens take 8.42 s serially versus 3.23 s with
+  continuous batching (**2.61x**, paired repetitions, range 2.48–2.65x) — see
+  `bench/results/serial_vs_batched.csv`. Single-stream throughput grows from 33.7
+  to 118.7 tok/s between 1 and 16 concurrent sequences.
 * Decode latency stays flat while a long prompt is absorbed.
 * Cost: a more complex scheduler, plus the invariants in
   `docs/architecture.md` §4 that the test suite pins down.
@@ -198,35 +200,41 @@ pressure, evict the oldest entry whose refcount is exactly 1 (cache-only).
 
 ---
 
-## ADR-10: Cap BLAS threads for decode-sized matmuls
+## ADR-10: Choose BLAS thread count per inference phase
 
 **Context.** On a 12-vCPU machine, OpenBLAS used 12 threads for every matmul. A
-decode step issues ~210 small products, and at 12 threads each `(4,576)@(576,1536)`
-product took 2.37 ms instead of 0.29 ms — a thread barrier a few hundred FLOPs
-cannot amortise. But the same measurement taken on *large* matmuls tells the
-opposite story: a `(1024,576)@(576,1536)` product (a long prefill) is 1.8x faster
-with 12 threads (6.19 ms) than with 2 (10.92 ms).
+decode step issues ~210 small products, and at 12 threads each
+`(4,576)@(576,1536)` product took 2.37 ms instead of 0.29 ms — a thread barrier a
+few hundred FLOPs cannot amortise. The same measurement on *large* matmuls tells
+the opposite story: `(1024,576)@(576,1536)` is 1.3x faster with 12 threads than
+with 2, and `(128,576)` is 1.6x faster. One number cannot be right for both.
 
-**Decision.** Pin BLAS to a small number of threads (default 2, overridable) via
-`threadpoolctl`, and treat the *batch* as the unit of parallelism.
+**Decision.** Pick the BLAS thread count **per forward pass**: decode-sized
+batches use `blas_threads` (default 2), prefill-sized batches (≥
+`blas_prefill_min_tokens`, default 128 new tokens) use
+`prefill_blas_threads` (default `min(cpu_count, 8)`). The switch happens only on
+phase changes, so the threadpool-limit cost is not paid every step.
 
 **Consequences.**
-* Decode-sized matmuls get the low-thread path: measured 8.3x faster per call at
-  4 rows (0.286 vs 2.373 ms). End-to-end this was worth ~2x decode throughput.
-* **Cost, stated plainly:** one policy is used for decode *and* prefill, so long
-  prompts are ~1.8x slower than they could be on this machine. A per-phase policy
-  (2 threads for decode, more for prefill) is the top CPU-side follow-up; it is
-  not implemented because the engine enters one limiter for its lifetime.
-* The optimum is machine-dependent; the override exists because a large P-core
-  server with big prefills may legitimately want more.
-* Measured table lives in `docs/performance.md`, raw data in
-  `bench/results/microbench_blas.csv`.
+* Decode keeps the low-thread win: measured 8.3x faster per call at 4 rows, and
+  end-to-end ~2x decode throughput versus the 12-thread default.
+* Long prefill gets its parallelism back. Paired A/B against the old fixed-2
+  policy (median of 3, cold cache, `bench/diagnostics/blas_policy.py`):
+  1024-token-prompt TTFT **3,984 → 3,411 ms (-14%)**, 256-token TTFT neutral
+  (671 → 679 ms), single-stream decode unchanged (31.5 → 32.0 tok/s).
+* Twelve prefill threads is *worse* than eight on this box (1024-prompt TTFT
+  3,494 ms; 256-prompt 876 ms; decode 26.5 tok/s), which is why the default caps
+  at 8 rather than at the CPU count.
+* **Cost, stated plainly:** the policy adds a small amount of state (switch
+  tracking) and one config knob that must be re-tuned per machine. Both counts
+  remain overridable; raw data in `bench/results/microbench_blas.csv` and
+  `bench/results/blas_policy.csv`.
 
 **Rejected.** Leaving it to `OMP_NUM_THREADS` — that requires an environment
 variable *before* numpy is imported, which a library cannot guarantee. Also
 rejected: fusing `gate`/`up` projections into one matmul to halve call count —
 worthwhile (would cut another ~30 calls/step) and left as future work because the
-thread cap already removed most of the overhead.
+phase policy already recovered most of the prefill cost.
 
 ---
 
@@ -334,7 +342,7 @@ one GEMM, median of 7 runs, min/max recorded) and set
   paired A/B at the two thresholds (`bench/diagnostics/dispatch_ablation.py`, CSV
   committed) moved 8-concurrent throughput from 59.4 to 86.8 tok/s and the
   serial-vs-batched win from 1.64x to 2.40x across three paired repetitions; the
-  standalone sweep reached 95.8 tok/s at threshold 4.
+  standalone sweep reached 89.7 tok/s at threshold 4.
 * The comparison is a script (`bench/diagnostics/profile.py --only gemv`), not a
   paragraph: raw data in `bench/results/microbench_gemv.csv` and
   `bench/results/dispatch_ablation.csv`. Re-run it after touching the threshold or
@@ -345,3 +353,80 @@ one GEMM, median of 7 runs, min/max recorded) and set
 
 **Rejected.** Keeping a single hard-coded constant with no reproducible artifact —
 that is exactly how the wrong value survived a review.
+
+---
+
+## ADR-15: Shed load at admission (429 + Retry-After) instead of queueing forever
+
+**Context.** `Engine.add_request` accepted every request into an unbounded waiting
+queue. Capacity was enforced later by the scheduler, so an overloaded server kept
+taking work, pushed latency up without limit, and failed requests after the client
+had already spent a timeout budget. Clients saw "slow", not "overloaded", so no
+backoff could trigger. A closed-loop benchmark cannot see this: fewer clients just
+means fewer requests.
+
+**Decision.** Bound the waiting queue (`max_waiting_requests`, default 64; `0`
+disables the bound) and reject at admission with `EngineOverloaded`, which the API
+maps to **429 + `Retry-After`**. Count rejections in
+`nanoinfer_rejected_requests_total` and report them in `/stats`. Measure with an
+open-loop, fixed-offered-rate load harness (`bench/loadtest_openloop.py`).
+
+**Consequences.**
+* On a deliberately undersized server (8 KV blocks, 24-token outputs, 4 req/s
+  offered for 8 s), the bounded queue shed 6 of 24 requests explicitly and roughly
+  halved what the kept requests waited: p95 latency 6,392 → 4,089 ms, TTFT p95
+  4,504 → 1,926 ms; max queue depth 10 → 5. Unbounded accepted all 24 and was
+  worse on every latency metric. Raw JSON in `bench/results/loadtest_*.json` and
+  `docs/postmortem-overload.md`.
+* Accepted work gets a fairer share of the machine, and clients get a signal they
+  can act on instead of a variable latency.
+* The queue bound is global, not per-client, and a fixed `Retry-After` is an
+  approximation — both are stated follow-ups in the postmortem.
+* **Cost:** a client that would have eventually been served now gets a 429. That
+  is the point — but it is a behaviour change, so default config and CLI flag are
+  documented.
+
+**Rejected.** Unbounded queueing (the status quo, and the bug). A 503-only
+response — 429 + Retry-After is the conventional overload signal and carries the
+backoff hint. Per-client token-bucket rate limiting: correct eventually, but it
+needs identity and quota policy this reference server does not have; the global
+queue bound closes the failure mode with far less machinery.
+
+---
+
+## ADR-16: Ship an int8 weight-only reference, but claim no CPU speedup
+
+**Context.** Quantization (int8/FP8/AWQ/GPTQ) is one of the most-asked inference
+interview topics and the repo could say nothing measured about it. A GPU kernel is
+the honest place to get the 4x weight-memory win, but there is no GPU in this
+project's CI or development machine. The temptation is to wire int8 into the engine
+and call it "quantized inference"; that would be slower on CPU and would mislead.
+
+**Decision.** Implement per-output-channel symmetric int8 quantization as a
+reference module (`nanoinfer/quantization.py`), measure its accuracy and speed
+honestly on SmolLM2-135M, and state that a CPU speed win needs a W8A16/int8 GPU
+kernel. Do **not** expose it as an engine mode.
+
+**Consequences.**
+* Storage: 537.9 MB fp32 → 135.3 MB int8 + scales = **3.98x** smaller for the
+  quantized tensors (embedding and 1-D norms excluded, as they are not matmul
+  weights).
+* Accuracy (bf16 checkpoint widened to fp32, per-output-channel scales):
+  weight relative error 0.90%, next-token cross-entropy 1.9744 → 1.9789
+  (**+0.0045, +0.23%**), top-1 agreement 6/6 prompts, greedy 16-token agreement
+  21/32 across two prompts (one divergence at a near-tie).
+* Speed on CPU: ratio **1.001x / 0.996x / 1.010x** for int8-dequantized vs fp32 —
+  no win, as predicted: the dequantized weights are fp32, so both paths run the
+  same BLAS GEMM. This is the number that justifies "a kernel is needed", not an
+  assertion about one.
+* Gives a concrete interview answer and a pre-computed accuracy baseline for a
+  future Triton W8A16 kernel to match. Raw CSV in
+  `bench/results/quantization.csv`.
+* **Cost:** the module is not a production quantizer — no per-group scales, no
+  activation quantization, no calibration, no outlier handling (LLM.int8-style).
+  It is deliberately the simplest scheme that can be measured.
+
+**Rejected.** Wiring int8 storage into the decode loop (strictly slower on CPU,
+and would make the "quantized" label dishonest). Implementing GPTQ/AWQ calibration
+without GPU infrastructure or a perplexity harness to justify it — a larger
+project that needs the kernel first.

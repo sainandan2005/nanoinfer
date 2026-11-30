@@ -146,6 +146,13 @@ Two invariants are load-bearing and tested:
 * a request appears in `waiting` at most once (a stale-iterator bug once
   duplicated a preempted request and ran it twice).
 
+Admission also has a **bound**: `Engine.add_request` rejects once
+`max_waiting_requests` (default 64) requests are already waiting, raising
+`EngineOverloaded`, which the API turns into **429 + `Retry-After`**. Without it,
+an overloaded server accepted every request, grew a queue it could not serve, and
+only failed work later — the failure mode is measured and written up in
+[postmortem-overload.md](postmortem-overload.md).
+
 ## 5. Engine threading
 
 One thread owns the model, KV cache and scheduler. It loops
@@ -163,6 +170,11 @@ One thread owns the model, KV cache and scheduler. It loops
   `degraded`) and `nanoinfer_scheduler_errors_total`, and the loop backs off 10 ms
   instead of retrying a broken state at 100% CPU. A swallowed exception once let a
   scheduler bug spin silently while requests never progressed.
+* **BLAS thread count is chosen per forward pass**, not for the process lifetime:
+  decode-sized batches use 2 threads, prefill-sized ones (≥128 new tokens) use up
+  to 8, because a measured `(4,576)@(576,1536)` matmul is 8x slower at 12 threads
+  while a `(1024,576)` matmul is faster with more (ADR-10). The switch happens on
+  phase changes only, so the limit-setting cost is not paid every step.
 
 ## 6. API layer
 
@@ -179,6 +191,11 @@ Two subtleties:
   `stop_token_ids` (cheap early exit); the API layer additionally buffers the last
   `len(stop)-1` characters so a partial match never leaks into the stream, and the
   detokenizer is flushed on finish so streamed text equals non-streamed text.
+
+Overload is a first-class response, not a generic 500: a full admission queue
+returns **429** with `Retry-After` on both streaming and non-streaming endpoints
+(the SSE path rejects before the stream starts, so the client gets a status code
+rather than an error frame). `nanoinfer_rejected_requests_total` counts these.
 
 ## 7. Failure modes encoded as tests
 
@@ -199,6 +216,9 @@ invisible to "does it produce text?" checks:
 | RoPE rotation sign flipped | passes every self-consistency test; only a reference formula catches it | `test_rope_matches_literal_reference`, `test_rope_attention_score_depends_only_on_relative_position` |
 | `ignore_eos` ignored | a real model would stop early; the tiny test config has no EOS ids | `test_ignore_eos_is_honoured` |
 | scheduler exceptions swallowed | a wedged request looked healthy on `/healthz` | `test_scheduler_errors_are_counted_not_hidden` |
+| unbounded admission queue | overloaded server accepted everything; latency grew with no client signal | `test_queue_full_returns_429_with_retry_after`, `test_queue_full_sheds_load_with_retry_hint`, `docs/postmortem-overload.md` |
+| one BLAS thread policy for both phases | long-prompt TTFT left ~14% on the table; 12 threads also hurt 256-token prefill | `bench/diagnostics/blas_policy.py`, `bench/results/blas_policy.csv` |
+| int8 wired into the engine as a "quantized mode" (avoided) | would have been slower on CPU and dishonest about the win | ADR-16, `bench/diagnostics/quantization.py` |
 
 ## 8. What changes on a GPU
 

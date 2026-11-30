@@ -38,9 +38,17 @@ relabelled as 16 tokens. That was fair. The harness has been rebuilt:
   12 threads). That is why the old numbers came out 1.2–2.2x lower depending on the
   point and varied by 40% between runs. The new spread columns show what a quiet
   machine looks like: under 2% between repeats for most points. The widest
-  committed spread is the batched arm of the serial comparison (79.3–97.5 tok/s
-  across its three runs); the sweep's Qwen 8-concurrent point spans 24.4–28.5. The
+  committed spread is the batched arm of the serial comparison (77.9–80.6 tok/s
+  across its three runs); the sweep's Qwen 8-concurrent point spans 31.3–31.9. The
   old headline table is withdrawn rather than quietly re-scaled.
+* **Session-level drift remains.** This is a 15 W hybrid laptop CPU (2 P-cores + 8
+  E-cores, no affinity or power pinning). Within a run the repeats agree closely,
+  but the same configuration can be 20–40% faster or slower in a different session
+  — the paired external-baseline work observed llama.cpp's *own* throughput move
+  35% between measurement windows while its within-window samples stayed tight.
+  Read absolute tok/s as "this machine, this session" and prefer the committed
+  ratios (batching speedup, prefix-cache win, external comparison); those were
+  stable across sessions.
 * **In-process vs HTTP is stated.** `bench/run_sweep.py` drives the `Engine`
   directly with random token ids: no HTTP, no tokenizer, no detokenizer. That is
   the right way to measure the runtime. A separate HTTP measurement (below) shows
@@ -50,7 +58,7 @@ relabelled as 16 tokens. That was fair. The harness has been rebuilt:
 
 | | |
 |---|---|
-| CPU | Intel64 Family 6 Model 186, 12 threads |
+| CPU | Intel Core 7 150U (Raptor Lake-U hybrid, 2 P-cores + 8 E-cores, 12 threads) |
 | RAM budget used | ~0.50 GiB weights (fp32) + 0.70 GiB KV pool |
 | OS / Python | Windows 10 26300 / CPython 3.11.9 |
 | NumPy | 2.4.6 (OpenBLAS, engine pins 2 BLAS threads) |
@@ -62,13 +70,14 @@ relabelled as 16 tokens. That was fair. The harness has been rebuilt:
 
 | Metric | Value | Spread |
 |---|---|---|
-| Single-stream decode | **41.4 tok/s** (end-to-end 38.3 tok/s incl. prefill), ITL 24 ms | 38.29–38.51 e2e |
-| 16 concurrent sequences | **136.5 tok/s** aggregate (3.6x single-stream) | 136.18–137.57 |
-| 8 requests: serial vs continuous batching | 6.76 s → **2.65 s = 2.54x** | 2.12–2.58x paired |
-| Time to first token, 16-token prompt | **64 ms** | 62.6–64.8 ms |
-| Prefill throughput | 249–426 tokens/s at 16–256 tokens; 303 at 1024 | see table |
-| Prefix caching, 8 requests sharing a 512-token prompt | TTFT 10.98 s → **0.45 s = 24.6x** | 24.58–24.67x paired |
-| Same work over HTTP (8 concurrent) | **92.2 tok/s** end-to-end client throughput | see HTTP section |
+| Single-stream decode | **36.3 tok/s** (end-to-end 33.7 tok/s incl. prefill), ITL 27.5 ms | 32.71–35.64 e2e |
+| 16 concurrent sequences | **118.7 tok/s** aggregate (3.5x single-stream) | 118.50–126.28 |
+| 8 requests: serial vs continuous batching | 8.42 s → **3.23 s = 2.61x** | 2.48–2.65x paired |
+| Time to first token, 16-token prompt | **81 ms** | 80.3–82.7 ms |
+| Prefill throughput | 199–373 tokens/s at 16–256 tokens; 301 at 1024 | see table |
+| Prefix caching, 8 requests sharing a 512-token prompt | TTFT 10.72 s → **0.54 s = 19.1x** | 18.79–19.69x paired |
+| Same work over HTTP (8 concurrent) | **102 tok/s** end-to-end client throughput | see HTTP section |
+| External baseline (llama.cpp, same box/prompt) | llama.cpp **2.33x** faster at matched f16, **3.44x** at Q8_0 | paired per-round ratios |
 
 ![Throughput vs concurrency](../bench/plots/throughput_vs_concurrency.svg)
 
@@ -78,11 +87,11 @@ relabelled as 16 tokens. That was fair. The harness has been rebuilt:
 
 | Concurrent | End-to-end tok/s | Decode tok/s | TTFT (ms) | ITL (ms) | Wall (s) |
 |---:|---:|---:|---:|---:|---:|
-| 1 | 38.3 | 41.4 | 86 | 24.2 | 0.84 |
-| 2 | 45.1 | 48.8 | 147 | 41.0 | 1.42 |
-| 4 | 56.2 | 60.8 | 238 | 65.8 | 2.28 |
-| 8 | 95.8 | 114.5 | 507 | 69.9 | 2.67 |
-| 16 | **136.5** | 176.5 | 941 | 90.7 | 3.75 |
+| 1 | 33.7 | 36.3 | 96 | 27.5 | 0.95 |
+| 2 | 41.7 | 44.7 | 148 | 44.8 | 1.54 |
+| 4 | 49.5 | 54.1 | 294 | 74.0 | 2.59 |
+| 8 | 89.7 | 105.8 | 510 | 75.6 | 2.85 |
+| 16 | **118.7** | 144.7 | 885 | 110.6 | 4.31 |
 
 *End-to-end* is `output tokens / wall time` and includes prefill. *Decode* is the
 steady-state rate implied by the mean inter-token latency (`concurrency / ITL`);
@@ -113,42 +122,53 @@ sending 8 concurrent sequences down the slow path. A dedicated paired A/B at the
 two thresholds (`bench/diagnostics/dispatch_ablation.py`, CSV committed) measured
 8-concurrent throughput at **59.4 → 86.8 tok/s** and the serial-vs-batched win at
 **1.64x → 2.40x** across three paired repetitions each; the standalone sweep in
-this document measured 95.8 tok/s at threshold 4. Raw data:
+this document measured 89.7 tok/s at threshold 4. Raw data:
 [`bench/results/microbench_gemv.csv`](../bench/results/microbench_gemv.csv) and
 [`bench/results/dispatch_ablation.csv`](../bench/results/dispatch_ablation.csv).
 
-**Why is the gain only 3.6x at 16 concurrent, when GPUs get 10–20x?** Decode is
+**Why is the gain only 3.5x at 16 concurrent, when GPUs get 10–20x?** Decode is
 bound by reading the 538 MB of weights once per step. A batch amortises that read
 across rows, but the step itself gets no cheaper, and the CPU's GEMM throughput
-eventually limits it. Batching is still the right answer — it is what turns 38
-tok/s into 136 tok/s on identical work — but the ceiling is hardware.
+eventually limits it. Batching is still the right answer — it is what turns 33.7
+tok/s into 118.7 tok/s on identical work — but the ceiling is hardware.
 
-## BLAS threading: a real trade-off, not a one-way win
+## BLAS threading: one policy cannot fit both phases
 
 The default OpenBLAS thread count on this machine is 12, which is pathological for
-decode-sized matmuls; `nanoinfer/blas.py` pins 2 instead. Measured cost of one
-`(rows, 576) @ (576, 1536)` matmul (median of 7, ms):
+decode-sized matmuls and *helpful* for prefill-sized ones. Measured cost of one
+`(rows, 576) @ (576, 1536)` matmul (median of 7, ms; full grid in the CSV):
 
-| BLAS threads | 1 row | 4 rows | 32 rows | 1024 rows |
-|---:|---:|---:|---:|---:|
-| 1 | 0.057 | 0.395 | 0.709 | 17.10 |
-| 2 | 0.078 | **0.286** | **0.486** | 10.92 |
-| 4 | 0.057 | 0.308 | 0.711 | 8.85 |
-| 6 | 0.069 | 0.339 | 0.676 | 9.33 |
-| 12 | 0.090 | 2.373 | 0.702 | **6.19** |
+| BLAS threads | 16 rows | 32 rows | 128 rows | 512 rows | 1024 rows | 2048 rows |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 0.289 | **0.417** | 1.210 | 4.480 | 9.770 | 17.841 |
+| 8 | 0.431 | 0.547 | 1.119 | **4.071** | 8.169 | 14.801 |
+| 12 | **0.286** | 1.878 | **0.761** | 4.522 | **7.426** | **14.041** |
 
-Two things follow, and the second one is a limitation rather than a win:
+The decode regime (a few rows, ~210 matmuls per step) wants 2 threads; a long
+prefill (hundreds to thousands of rows, a handful of much larger matmuls) wants
+8–12. So the engine now picks **per forward pass**
+(`EngineConfig.blas_threads` vs `prefill_blas_threads`, switching at
+`blas_prefill_min_tokens = 128`; see ADR-10). Paired A/B against the old fixed
+2-thread policy (3 repetitions, cold cache, variants alternating order):
 
-* For the small matmuls a decode step issues (~210 of them), 12 threads is 8x
-  slower than 2 (`0.286` → `2.373` ms). Capping threads is worth roughly 2x
-  decode throughput.
-* For *large* matmuls — exactly what a long prefill issues — 12 threads is 1.8x
-  faster than 2 (`10.92` → `6.19` ms). The engine uses one thread policy for
-  both, so it leaves prefill performance on the table. A per-phase policy
-  (2 threads during decode, more during prefill) is the obvious next experiment
-  and is listed in the roadmap.
+| Variant | TTFT, 256-token prompt | TTFT, 1024-token prompt | Decode tok/s |
+|---|---:|---:|---:|
+| fixed 2 threads (old) | 671 ms | 3,984 ms | 31.5 |
+| per-phase, 4 prefill threads | 741 ms | 3,653 ms | 31.2 |
+| **per-phase, 8 prefill threads (default)** | **679 ms** | **3,411 ms** | **32.0** |
+| per-phase, 12 prefill threads | 876 ms | 3,494 ms | 26.5 |
 
-Raw data: [`bench/results/microbench_blas.csv`](../bench/results/microbench_blas.csv).
+Eight prefill threads is the default: **-14% TTFT on a 1,024-token prompt**, no
+decode regression, neutral at 256 tokens. Twelve threads is measurably worse here
+(thread contention on a 15 W hybrid CPU), which is why the default caps below the
+CPU count. Raw data:
+[`bench/results/microbench_blas.csv`](../bench/results/microbench_blas.csv) and
+[`bench/results/blas_policy.csv`](../bench/results/blas_policy.csv).
+
+The general lesson: BLAS parallelism pays off only when the work per call is large
+enough to amortise a barrier, and "large enough" changes *within one request*
+between prefill and decode. Per-call fan-out during decode fights the engine's own
+batching; during prefill it is the only parallelism available.
 
 ## Prefill and TTFT
 
@@ -156,14 +176,16 @@ Raw data: [`bench/results/microbench_blas.csv`](../bench/results/microbench_blas
 
 | Prompt tokens | TTFT (ms) | Prefill (tok/s) | Spread (ms) |
 |---:|---:|---:|---:|
-| 16 | 64.1 | 249.5 | 62.6–64.8 |
-| 64 | 151.4 | 422.8 | 142.5–162.1 |
-| 256 | 601.3 | 425.8 | 597.9–605.9 |
-| 1024 | 3379.5 | 303.0 | 3368.5–3390.9 |
+| 16 | 80.5 | 198.8 | 80.3–82.7 |
+| 64 | 180.1 | 355.3 | 171.6–190.3 |
+| 256 | 766.7 | 333.9 | 764.3–770.9 |
+| 1024 | 3404.2 | 300.8 | 3355.9–3573.3 |
 
 TTFT grows roughly linearly with prompt length: prefill is `O(prompt_tokens)`
-work producing one token. The rate is flat at ~250–426 tok/s up to 256 tokens and
-falls to ~303 at 1,024, where the per-step overheads amortise differently.
+work producing one token. The rate is flat at ~199–373 tok/s up to 256 tokens and
+falls to ~301 at 1,024, where the per-step overheads amortise differently. The
+1,024-token TTFT improved by ~14% versus the old fixed-thread policy once the
+per-phase BLAS switch landed (paired A/B above).
 
 A 1,024-token prompt taking 3.4 s is the honest cost of a NumPy engine on 12
 threads (a GPU does this in ~20 ms). That is also why chunked prefill matters:
@@ -175,17 +197,19 @@ without it, those 3.4 s would block every other decode in the queue.
 
 | | TTFT (ms) | Throughput (tok/s) | Wall (s) | Cache saved |
 |---|---:|---:|---:|---:|
-| cache disabled | 10,983 | 9.9 | 12.97 | 0 tokens |
-| cache enabled | **447** | **54.5** | 2.35 | 3,968 tokens |
+| cache disabled | 10,724 | 9.8 | 13.00 | 0 tokens |
+| cache enabled | **545** | **47.7** | 2.68 | 3,968 tokens |
 
 Eight requests sharing a 512-token preamble, measured as 3 paired repetitions
-(alternating which arm runs first): **24.6x lower mean TTFT** (range 24.58–24.67x
+(alternating which arm runs first): **19.1x lower mean TTFT** (range 18.79–19.69x
 across pairs). The ON arm warms the cache with one request first — this models the
 common case where a system prompt is already resident — and the other eight then
 adopt 496 cached tokens each (8 × 496 = 3,968, confirmed in the CSV).
 
 The win is real but it is a *prefill* win: steady-state decode for those requests
-is unchanged, which is why throughput rises only 5.5x while TTFT falls 24.6x.
+is unchanged, which is why throughput rises only 4.9x while TTFT falls 19.1x.
+(The ratio is stable across sessions; the absolute TTFT is not — an earlier run of
+the same experiment measured 24.6x on a faster session, see ADR-3.)
 
 ## HTTP-level measurement
 
@@ -196,14 +220,42 @@ raw JSON in [`bench/results/http_loadtest_c*.json`](../bench/results)):
 
 | Clients | Requests | Concurrency | HTTP tok/s | HTTP latency (mean / p95) | In-process tok/s |
 |---:|---:|---:|---:|---:|---:|
-| 1 | 8 | 1 | 31.1 | 1,025 / 1,083 ms | 38.3 |
-| 4 | 16 | 4 | 47.0 | 2,711 / 2,741 ms | 56.2 |
-| 8 | 16 | 8 | **92.2** | 2,764 / 2,779 ms | 95.8 |
+| 1 | 8 | 1 | 35.2 | 906 / 955 ms | 33.7 |
+| 4 | 16 | 4 | 52.3 | 2,437 / 2,491 ms | 49.5 |
+| 8 | 16 | 8 | **102.0** | 2,499 / 2,511 ms | 89.7 |
 
-So the full server costs ~4% over the engine at 8 concurrent clients and ~16–19%
-at low concurrency, where the per-request tokenizer/JSON overhead is not
-amortised. The HTTP numbers are a separate, smaller measurement (16 requests per
-configuration, one run) — they exist to bound the gap, not to replace the sweep.
+The HTTP path is within a few percent of the engine, and at higher concurrency it
+comes out slightly *above* the in-process sweep because the workloads differ (the
+HTTP test issues 16 requests, amortising engine warm-up; the sweep uses 4–8). The
+honest reading is that FastAPI + tokenizer + JSON are not the bottleneck at this
+size — the engine is. These are separate, smaller measurements (one run per
+configuration) that exist to bound the gap, not to replace the sweep.
+
+## Overload: what happens when the offered rate exceeds capacity
+
+Closed-loop benchmarks cannot see overload (a slow server simply gets fewer
+clients), so the server is measured with an **open-loop** harness that offers
+requests at a fixed Poisson rate: [`bench/loadtest_openloop.py`](../bench/loadtest_openloop.py).
+Two identical runs against a deliberately undersized pool (8 KV blocks, 4
+concurrent sequences, 24-token outputs, 4 req/s offered for 8 s) differ only in
+whether admission is bounded:
+
+| | unbounded queue (`--max-waiting-requests 0`) | bounded queue (default 64, this run capped at 4) |
+|---|---|---|
+| completed | 24 accepted, 24 completed | 18 completed, **6 × 429 + Retry-After** |
+| max server queue | 10 | 5 |
+| latency p50 / p95 | 4,125 / 6,392 ms | 3,120 / 4,089 ms |
+| TTFT p50 / p95 | 2,171 / 4,504 ms | 1,013 / 1,926 ms |
+| KV blocks live after drain | 0 | 0 |
+
+The unbounded server accepted everything, grew a queue it could not serve, and got
+worse on every latency metric while returning no overload signal. The bounded
+server shed 25% of offered work explicitly and roughly halved the wait for the
+work it kept. This is now the default (`max_waiting_requests=64`), with
+`nanoinfer_rejected_requests_total` and `num_rejected` in `/stats`; the full
+incident write-up is [`docs/postmortem-overload.md`](postmortem-overload.md).
+Raw JSON: [`loadtest_bounded.json`](../bench/results/loadtest_bounded.json),
+[`loadtest_unbounded.json`](../bench/results/loadtest_unbounded.json).
 
 ## Long-context attention: the latency bill behind ADR-7
 
@@ -226,7 +278,7 @@ own head geometry (median of 7; raw CSV in
 | 4,096 | 3.647 | 109.4 |
 | 8,192 | 7.740 | **232** |
 
-At 64 tokens a decode step is ~24 ms; at 8,192 tokens attention alone is ~232 ms
+At 64 tokens a decode step is ~27.5 ms; at 8,192 tokens attention alone is ~232 ms
 per token, roughly 10x the entire short-context step. The engine serves long
 contexts, but it does not serve them fast, and this table is the number to quote
 for that. (A 32-token chunked-prefill query at 8k keys costs ~35.6 ms/layer —
@@ -253,7 +305,7 @@ The truncated paths are ~5x cheaper because the engine computes probabilities wi
 the *global* softmax, keeps the top 512 candidates with `argpartition`, and draws
 by inverse-CDF `searchsorted`; the reference sorts all 49k probabilities. Greedy
 is slightly *worse* than the naive `argmax` because `Sampler.sample` defensively
-copies the logits to float32 first (0.017 vs 0.005 ms — irrelevant next to a 24 ms
+copies the logits to float32 first (0.017 vs 0.005 ms — irrelevant next to a 27.5 ms
 step, but stated rather than hidden). Exactness is not measured here: the test
 suite compares full probability vectors against the fallback path
 (`tests/test_sampler.py`).
@@ -288,47 +340,119 @@ architecture on the same machine: 494M params, **7:1 GQA** (14 query / 2 KV head
 
 | Concurrent | End-to-end tok/s | Decode tok/s | TTFT (ms) | ITL (ms) |
 |---:|---:|---:|---:|---:|
-| 1 | 13.7 | 15.2 | 293 | 65.9 |
-| 2 | 14.4 | 15.5 | 464 | 128.8 |
-| 4 | 14.9 | 16.1 | 870 | 248.3 |
-| 8 | 26.8 | 31.3 | 1,641 | 255.7 |
-| 16 | **40.1** | 51.0 | 3,048 | 314.0 |
+| 1 | 12.6 | 13.9 | 315 | 72.1 |
+| 2 | 13.2 | 14.2 | 475 | 140.8 |
+| 4 | 15.2 | 16.2 | 757 | 246.7 |
+| 8 | 31.7 | 36.1 | 1,209 | 221.9 |
+| 16 | **46.4** | 57.4 | 2,381 | 278.8 |
 
 | | SmolLM2-135M | Qwen2.5-0.5B | ratio |
 |---|---:|---:|---:|
 | Params (fp32 weights) | 135M (538 MB) | 494M (1,976 MB) | 3.7x |
-| Single-stream decode | 41.4 tok/s | 15.2 tok/s | 2.7x slower |
-| Prefill throughput | 249–426 tok/s | 67–150 tok/s | ~2.9x slower |
-| Serial vs batched (8 × 32 tokens) | 6.76 s → 2.65 s (2.54x) | 23.04 s → 9.16 s (2.51x) | similar |
-| Prefix-cache TTFT win | 24.6x | 22.4x | similar |
+| Single-stream decode | 36.3 tok/s | 13.9 tok/s | 2.6x slower |
+| Prefill throughput | 199–373 tok/s | 74–183 tok/s | ~2.2x slower |
+| Serial vs batched (8 × 32 tokens) | 8.42 s → 3.23 s (2.61x) | 20.31 s → 7.98 s (2.55x) | similar |
+| Prefix-cache TTFT win | 19.1x | 23.2x | similar |
 
-Decode scales with weight bytes: 3.5x the weights gives 2.7x slower decode here.
+Decode scales with weight bytes: 3.5x the weights gives 2.6x slower decode here.
 The residual versus linear is not something this project separates out — the two
 models differ in layer count, GQA ratio and vocabulary size, and the benchmark
 measures the sum. Prefix caching helps both models by a similar factor, and the
 8 → 16 concurrency jump appears on both.
 
+## Quantization: an int8 weight-only reference, with no CPU speedup claimed
+
+The engine is fp32-only, so quantization is measured rather than shipped:
+[`nanoinfer/quantization.py`](../nanoinfer/quantization.py) implements
+per-output-channel symmetric int8, and
+[`bench/diagnostics/quantization.py`](../bench/diagnostics/quantization.py)
+quantizes the real SmolLM2 weights and measures what it costs. Raw CSV:
+[`bench/results/quantization.csv`](../bench/results/quantization.csv) (see ADR-16).
+
+| | Value |
+|---|---|
+| Storage, 151 matmul tensors | 537.9 MB fp32 → **135.3 MB** int8 + scales (**3.98x** smaller) |
+| Weight round-trip error | mean 0.0014 (relative 0.90% of ‖W‖) |
+| Next-token cross-entropy, 6 prompts | 1.9744 → 1.9789 (**+0.0045, +0.23%**) |
+| Top-1 agreement | **6/6** prompts |
+| Greedy 16-token agreement | 21/32 over two prompts (one divergence at a near-tie) |
+| Decode speed, int8-dequant vs fp32 | ratio **1.001x / 0.996x / 1.010x** — no win |
+
+The speed row is the honest part: the dequantized weights are fp32 buffers, so
+both paths run the identical BLAS GEMM, and CPU decode neither speeds up nor saves
+memory. Weight-only quantization earns its keep only when the dequantization
+happens *inside* the matmul kernel (a GPU W8A16/INT8 kernel). This reference gives
+that future kernel two things it needs: a correctness baseline and a measured
+accuracy budget (0.23% CE) to stay within. Absolute tok/s in the CSV drifted with
+the box; the fp32-vs-int8 ratio is the stable number.
+
+## External baseline: llama.cpp on the same box
+
+Everything else in this document compares nanoinfer to itself. This is the one
+measurement against an independent, mature CPU engine (llama.cpp b12774, 12
+threads, same machine, same raw 18-token prompt, 32 greedy tokens, 3 interleaved
+rounds). Decode tok/s and TTFT are medians, with the observed range:
+
+| Engine | Precision | Decode tok/s | TTFT |
+|---|---|---:|---:|
+| llama.cpp | Q8_0 GGUF | **116.3** (99.1–126.0) | **32.0 ms** |
+| llama.cpp | f16 GGUF | **78.6** (69.0–82.9) | **28.1 ms** |
+| nanoinfer | fp32 compute (checkpoint is bf16 on disk) | 33.7 (derived from 31.3 e2e) | 99 ms |
+
+Paired per-round ratios, **Q8_0 / nanoinfer = 3.44x, 3.74x, 3.16x (median 3.44x);
+f16 / nanoinfer = 2.45x, 2.33x, 2.20x (median 2.33x)**. TTFT: llama.cpp is 3.1–3.5x
+faster. Sanity check that the comparison is measuring the same model: all three
+produce **byte-identical** 32-token output, and both tokenizers agree the prompt is
+18 tokens.
+
+Three caveats, because they change how the number should be read:
+
+* **The "fp32" side is not fp32 on disk.** `model.safetensors` is bf16 (269 MB),
+  upcast to fp32 in RAM (513 MB). So Q8_0-vs-nanoinfer is a ~8-bit-precision vs
+  ~8-bit-stored comparison, and the **f16 GGUF row (2.33x) is the
+  precision-matched comparison**. Both are reported for that reason.
+* **Thread tuning is each engine's own best.** nanoinfer ran its measured default
+  (2 BLAS threads during decode); llama.cpp at 12 threads. llama.cpp's own optimum
+  on this hybrid chip is ~6 threads (143 tok/s decode), i.e. ~4.2x over nanoinfer —
+  the 3.4x figure is therefore conservative.
+* **Single model, single machine, 25–50% session drift.** Both engines' absolute
+  numbers moved between measurement windows; the paired ratio is the stable
+  quantity. Continuous batching, HTTP, and long context are not covered by this
+  baseline.
+
+Verdict: a mature C++ engine with SIMD kernels and quantized matmuls is 2.3–3.4x
+faster here, which is exactly what should be expected. The value of this baseline
+is that it stops the project from grading itself — and it makes the remaining gap
+(quantization + SIMD, not scheduler design) concrete. Full write-up and raw data:
+[`bench/external/llama_cpp_baseline.md`](../bench/external/llama_cpp_baseline.md),
+[`bench/external/llama_cpp.json`](../bench/external/llama_cpp.json).
+
 ## What this does not do
 
 Stated plainly, because a reviewer will find out anyway:
 
-* **No quantization.** Weights are fp32 because CPU BLAS only vectorises
-  fp32/fp64. Int8 weight-only quantization would cut decode traffic ~4x and is the
-  single biggest available speedup; NumPy lacks a fast int8 GEMM, so it needs a C
-  kernel (or a different backend).
+* **No quantized runtime.** A weight-only int8 *reference* now exists and its
+  accuracy budget is measured (0.23% CE), but it is not an engine mode: on CPU the
+  dequantized weights run the same fp32 GEMM, so decode does not speed up. Getting
+  the 4x memory win needs a GPU W8A16/INT8 kernel.
 * **No SIMD kernels.** Everything goes through NumPy/OpenBLAS. A hand-written AVX2
-  GEMV for the decode path would plausibly double throughput.
+  GEMV for the decode path would plausibly double throughput. This is the main
+  reason llama.cpp is 2.3–3.4x faster (with quantization + SIMD together).
 * **No GPU path.** Designed for it (see *What changes on a GPU* in
   [architecture.md](architecture.md)) but not implemented.
-* **One BLAS thread policy for all phases.** Decode-sized matmuls want 2 threads,
-  prefill-sized matmuls want ~1 per core; the engine uses 2 for both, so long
-  prefills are ~1.8x slower than they could be on this box (see the BLAS table).
+* **Overload shedding happens at admission only.** A full queue returns 429 with a
+  fixed `Retry-After`; a request that is admitted and then cannot grow its KV cache
+  still surfaces as a 4xx/stream error, not a retryable 503. Queue-age-based
+  shedding and per-client limits are follow-ups in the postmortem.
 * **Long-context decode is slow by construction.** The block-table gather and
   chunked softmax are O(context) per layer on CPU: ~232 ms/token at 8k context
-  versus ~24 ms at short context.
+  versus ~27.5 ms at short context.
 * **Benchmarks are in-process by default.** The HTTP numbers above bound the
   server overhead; the sweep itself has no HTTP, tokenizer, or detokenizer in the
   loop.
+* **The external baseline is single-stream only.** llama.cpp was compared on
+  decode and TTFT; continuous batching, HTTP, and long context are not covered,
+  and the comparison is one model on one hybrid laptop CPU.
 * **No continuous-batching benchmark against a reference implementation.** The
   serial-vs-batched comparison is against this engine with `max_num_seqs=1`, which
   isolates batching from implementation quality.
@@ -340,9 +464,16 @@ pip install -e ".[dev]"
 python -m nanoinfer.cli download smollm2-135m --out models
 python bench/run_sweep.py --model-dir models/smollm2-135m --repeat 3   # writes CSV + SVG
 python bench/diagnostics/profile.py --model-dir models/smollm2-135m    # micro-benchmarks
+python bench/diagnostics/blas_policy.py --model-dir models/smollm2-135m
 python bench/diagnostics/dispatch_ablation.py --model-dir models/smollm2-135m
 python bench/diagnostics/attention_cost.py --model-dir models/smollm2-135m
 python bench/diagnostics/sampler_cost.py --model-dir models/smollm2-135m
+python bench/diagnostics/quantization.py --model-dir models/smollm2-135m
+python bench/loadtest_openloop.py --base-url http://127.0.0.1:8000/v1 --rate 4 --duration 8
+```
+
+The external baseline is reproduced by [bench/external/llama_cpp_baseline.md](../bench/external/llama_cpp_baseline.md);
+it needs a llama.cpp CPU release and a SmolLM2 GGUF downloaded outside the repo.
 python examples/http_loadtest.py --base-url http://127.0.0.1:8000/v1 --requests 16 \
     --concurrency 8 --max-tokens 32 --out bench/results/http_loadtest_c8.json
 ```
