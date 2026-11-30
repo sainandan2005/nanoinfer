@@ -112,9 +112,10 @@ listed as open were closed, each with its own committed artifact:
   and had p95 TTFT 4.5 s, while the bounded one shed 6 explicitly and had p95 TTFT
   1.9 s (`bench/results/loadtest_*.json`, `docs/postmortem-overload.md`).
 * **External baseline.** llama.cpp on the same box and prompt is 2.33x faster at
-  matched f16 precision and 3.44x at Q8_0, with byte-identical output
-  (`bench/external/`). This is the first number in the repo that does not come
-  from the repo.
+  matched f16 precision and 3.44x at Q8_0 single-stream; over the HTTP servers it is
+  2.6–3.9x faster at 1–8 concurrent clients, and cold prefill TTFT is 2.0–2.6x
+  better (`bench/external/`). These are the first numbers in the repo that do not
+  come from the repo.
 * **Quantization reference (ADR-16).** Per-output-channel int8 measured on real
   weights: 3.98x smaller, +0.23% cross-entropy, and **no CPU speedup** — the
   honest result that motivates a GPU W8A16 kernel.
@@ -129,9 +130,9 @@ Stated so that this document does not become another claim to audit:
   and accuracy baseline.
 * **No real-checkpoint test in CI.** The suite uses a randomly initialised tiny
   model; real-model generation is a manual verification.
-* **The external baseline is single-stream only.** Continuous batching, HTTP and
-  long context are not compared against llama.cpp, and it is one model on one
-  hybrid laptop CPU.
+* **The external baseline does not cover mixed-length continuous batching** or
+  models larger than 135M; it is one model on one hybrid laptop CPU, and each
+  engine runs at its own tuned settings.
 * **Overload shedding is admission-only.** A request that is admitted and then
   cannot grow its KV cache still surfaces as a 4xx/stream error rather than a
   retryable 503; queue-age-based shedding and per-client limits are follow-ups in

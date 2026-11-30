@@ -27,8 +27,8 @@ Byte-level BPE → transformer forward pass → paged KV cache → continuous ba
 > prefix caching. Every number regenerates from committed CSVs in
 > [bench/results](bench/results), and 277 offline tests pin the numerical
 > invariants. It is **not** a production server: a mature CPU engine (llama.cpp) is
-> 2.3–3.4x faster here, there is no GPU path, and quantization is a measured
-> reference rather than a runtime — see [Limits, stated plainly](#limits-stated-plainly).
+> 2.3–3.9x faster here depending on precision and concurrency, there is no GPU
+> path, and quantization is a measured reference rather than a runtime — see [Limits, stated plainly](#limits-stated-plainly).
 
 ## Why this exists
 
@@ -128,7 +128,7 @@ runs the whole thing on a free Colab CPU runtime.
 | **Threading** | per-phase BLAS thread policy: 2 threads for decode-sized matmuls, up to 8 for prefill (ADR-10) |
 | **Overload** | bounded waiting queue with 429 + `Retry-After`, rejection counters, open-loop load test and a postmortem ([docs/postmortem-overload.md](docs/postmortem-overload.md)) |
 | **Quantization** | per-output-channel int8 weight-only reference with measured accuracy and an honest "no CPU speedup" result (ADR-16) |
-| **Baselines** | paired external llama.cpp CPU comparison — 2.3–3.4x faster, committed with raw JSON ([bench/external](bench/external)) |
+| **Baselines** | paired external llama.cpp comparison — 2.3–3.4x single-stream, 2.6–3.9x over HTTP, cold TTFT 2.0–2.6x — committed with raw JSON ([bench/external](bench/external)) |
 | **Ops** | `nanoinfer info` (sizes the KV cache for your machine), `download`, `generate`, `serve`, diagnostics, benchmarks |
 
 ## Architecture in one picture
@@ -164,7 +164,7 @@ and honest limits in [docs/performance.md](docs/performance.md). These are
 | Prefix cache (8 reqs × shared 512-token prompt) | TTFT 10.7 s → **0.54 s (19.1x)** |
 | Prefill throughput | 199–373 tok/s at 16–256 tokens, 301 at 1024 |
 | Same work over HTTP, 8 clients | **102 tok/s** end-to-end |
-| External CPU baseline (llama.cpp, same box/prompt) | llama.cpp **2.33x faster at f16, 3.44x at Q8_0** — measured, not estimated |
+| External CPU baseline (llama.cpp, same box/prompt) | llama.cpp **2.3–3.9x faster** depending on precision and concurrency (Q8_0/f16, HTTP 1–8 clients) — measured, not estimated |
 
 ![Throughput vs concurrency](bench/plots/throughput_vs_concurrency.svg)
 ![Serial vs continuous batching](bench/plots/serial_vs_batched.svg)
@@ -276,9 +276,10 @@ general rather than one hardcoded checkpoint.
   mode: on CPU it runs the same fp32 GEMM and is not faster. The speed win needs a
   GPU W8A16 kernel.
 * **Not competitive with a mature CPU engine.** llama.cpp is 2.3x faster at matched
-  f16 precision and 3.4x at Q8_0 on the same box and prompt (byte-identical output);
-  the gap is SIMD kernels + quantized matmuls, not the scheduler. The comparison is
-  committed rather than omitted.
+  f16 precision and 3.4x at Q8_0 single-stream; over HTTP it is 2.6–3.9x faster at
+  1–8 concurrent clients and its cold prefill TTFT is 2.0–2.6x better, with
+  byte-identical output. The gap is SIMD kernels + quantized matmuls, not the
+  scheduler. The comparison is committed rather than omitted.
 * **CPU only.** The serving stack is device-independent, but no CUDA backend
   exists yet. [Architecture §8](docs/architecture.md) describes what would change.
 * **Long-context decode is slow by construction.** The block-table gather and
@@ -338,7 +339,7 @@ nanoinfer/
 │   ├── plot.py             # dependency-free SVG charts
 │   ├── diagnostics/        # profile, dispatch ablation, BLAS policy, attention,
 │   │                       # sampler cost, quantization, tokenizer parity
-│   ├── external/           # committed llama.cpp CPU baseline + raw JSON
+│   ├── external/           # committed llama.cpp CLI + HTTP comparisons, raw JSON
 │   ├── results/            # committed CSV + environment (SmolLM2-135M)
 │   ├── results-qwen/       # committed CSV (Qwen2.5-0.5B)
 │   └── plots/              # committed SVG

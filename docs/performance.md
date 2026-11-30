@@ -77,7 +77,7 @@ relabelled as 16 tokens. That was fair. The harness has been rebuilt:
 | Prefill throughput | 199–373 tokens/s at 16–256 tokens; 301 at 1024 | see table |
 | Prefix caching, 8 requests sharing a 512-token prompt | TTFT 10.72 s → **0.54 s = 19.1x** | 18.79–19.69x paired |
 | Same work over HTTP (8 concurrent) | **102 tok/s** end-to-end client throughput | see HTTP section |
-| External baseline (llama.cpp, same box/prompt) | llama.cpp **2.33x** faster at matched f16, **3.44x** at Q8_0 | paired per-round ratios |
+| External baseline (llama.cpp, same box/prompt) | llama.cpp **2.3–3.9x** faster (single-stream and HTTP, f16/Q8_0) | paired per-round ratios |
 
 ![Throughput vs concurrency](../bench/plots/throughput_vs_concurrency.svg)
 
@@ -412,13 +412,15 @@ Three caveats, because they change how the number should be read:
   ~8-bit-stored comparison, and the **f16 GGUF row (2.33x) is the
   precision-matched comparison**. Both are reported for that reason.
 * **Thread tuning is each engine's own best.** nanoinfer ran its measured default
-  (2 BLAS threads during decode); llama.cpp at 12 threads. llama.cpp's own optimum
+  (2 BLAS threads during decode); the CLI baseline ran llama.cpp at 12 threads, and the
+  HTTP comparison below uses its 6-thread optimum. llama.cpp's own optimum
   on this hybrid chip is ~6 threads (143 tok/s decode), i.e. ~4.2x over nanoinfer —
   the 3.4x figure is therefore conservative.
 * **Single model, single machine, 25–50% session drift.** Both engines' absolute
   numbers moved between measurement windows; the paired ratio is the stable
-  quantity. Continuous batching, HTTP, and long context are not covered by this
-  baseline.
+  quantity. This CLI baseline does not cover batching, HTTP, or long context — the
+  HTTP comparison below covers the first and third; mixed-length continuous
+  batching is still not compared.
 
 Verdict: a mature C++ engine with SIMD kernels and quantized matmuls is 2.3–3.4x
 faster here, which is exactly what should be expected. The value of this baseline
@@ -426,6 +428,38 @@ is that it stops the project from grading itself — and it makes the remaining 
 (quantization + SIMD, not scheduler design) concrete. Full write-up and raw data:
 [`bench/external/llama_cpp_baseline.md`](../bench/external/llama_cpp_baseline.md),
 [`bench/external/llama_cpp.json`](../bench/external/llama_cpp.json).
+
+### HTTP servers: concurrency and cold long prompts
+
+The same comparison extended to the *servers*, over streaming HTTP with paired,
+alternating rounds (24 requests per level, 32 new tokens, median of 3;
+`bench/external/http_compare.py`):
+
+| Concurrency | nanoinfer tok/s | llama.cpp Q8_0 | llama.cpp f16 | ratio Q8_0 / f16 |
+|---:|---:|---:|---:|---:|
+| 1 | 33.1 | 131.0 | 86.5 | **3.96x / 2.61x** |
+| 4 | 51.2 | 291.2 | 263.7 | **5.69x / 5.15x** |
+| 8 | 92.1 | 363.2 | 365.0 | **3.94x / 3.96x** |
+
+Cold long-prompt TTFT (per-round nonce defeats the prefix cache; 8 output tokens):
+
+| Prompt tokens | nanoinfer | llama.cpp Q8_0 | llama.cpp f16 | ratio Q8_0 / f16 |
+|---:|---:|---:|---:|---:|
+| 338 | 1,008 ms | 515 ms | 431 ms | **1.96x / 2.34x** |
+| 1,259 | 3,951 ms | 1,779 ms | 1,532 ms | **2.22x / 2.58x** |
+
+Both engines scale batching by the same multiplier from 1 → 8 concurrent sequences
+(2.8x), but nanoinfer starts ~3–4x lower; the ratio is widest at concurrency 4,
+where nanoinfer's 4-row dispatch and 2-thread policy are least well aligned with
+the batch. The prefill gap (2.0–2.6x) is smaller than the decode gap because
+prefill is compute-bound, where NumPy/OpenBLAS is closer to a SIMD+C engine, while
+decode is memory-bound on weights llama.cpp streams in 8 bits. Caveats match the
+CLI baseline (bf16-on-disk vs GGUF precision, each engine's thread tuning, slot
+context division for `llama-server -np 8`, single model, session drift). Full
+write-up and raw data:
+[`llama_cpp_http_comparison.md`](../bench/external/llama_cpp_http_comparison.md),
+[`llama_cpp_http.json`](../bench/external/llama_cpp_http.json),
+[`llama_cpp_http_long.json`](../bench/external/llama_cpp_http_long.json).
 
 ## What this does not do
 
@@ -450,9 +484,9 @@ Stated plainly, because a reviewer will find out anyway:
 * **Benchmarks are in-process by default.** The HTTP numbers above bound the
   server overhead; the sweep itself has no HTTP, tokenizer, or detokenizer in the
   loop.
-* **The external baseline is single-stream only.** llama.cpp was compared on
-  decode and TTFT; continuous batching, HTTP, and long context are not covered,
-  and the comparison is one model on one hybrid laptop CPU.
+* **The external baseline covers HTTP concurrency 1–8 and two cold prompt lengths,
+  but not mixed-length continuous batching** or models larger than 135M, and it is
+  one model on one hybrid laptop CPU. Each engine runs at its own tuned settings.
 * **No continuous-batching benchmark against a reference implementation.** The
   serial-vs-batched comparison is against this engine with `max_num_seqs=1`, which
   isolates batching from implementation quality.
@@ -472,8 +506,10 @@ python bench/diagnostics/quantization.py --model-dir models/smollm2-135m
 python bench/loadtest_openloop.py --base-url http://127.0.0.1:8000/v1 --rate 4 --duration 8
 ```
 
-The external baseline is reproduced by [bench/external/llama_cpp_baseline.md](../bench/external/llama_cpp_baseline.md);
-it needs a llama.cpp CPU release and a SmolLM2 GGUF downloaded outside the repo.
+The external baselines are reproduced by [bench/external/llama_cpp_baseline.md](../bench/external/llama_cpp_baseline.md)
+(CLI) and [bench/external/llama_cpp_http_comparison.md](../bench/external/llama_cpp_http_comparison.md)
+(HTTP concurrency and long context); both need a llama.cpp CPU release and a SmolLM2
+GGUF downloaded outside the repo.
 python examples/http_loadtest.py --base-url http://127.0.0.1:8000/v1 --requests 16 \
     --concurrency 8 --max-tokens 32 --out bench/results/http_loadtest_c8.json
 ```

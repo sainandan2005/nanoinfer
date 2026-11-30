@@ -1,0 +1,213 @@
+{
+  "generated_utc": "2026-11-30T18:11:27Z",
+  "config": {
+    "prompt": "List three benefits of continuous batching in LLM serving.",
+    "max_tokens": 32,
+    "requests_per_level": 24,
+    "concurrency_levels": [],
+    "rounds": 3,
+    "long_context_prompt_tokens": [
+      256,
+      1024
+    ],
+    "prompt_cache_note": "concurrency runs send the identical prompt every request, so both servers serve it from their prompt cache after the first request; long-context runs prepend a per-round nonce so each prefill is cold",
+    "targets": [
+      {
+        "name": "nanoinfer",
+        "url": "http://127.0.0.1:8020/v1",
+        "model": "smollm2-135m"
+      },
+      {
+        "name": "llama-q8",
+        "url": "http://127.0.0.1:8023/v1",
+        "model": "q8"
+      },
+      {
+        "name": "llama-f16",
+        "url": "http://127.0.0.1:8024/v1",
+        "model": "f16"
+      }
+    ]
+  },
+  "concurrency": {},
+  "long_context": {
+    "256": {
+      "nanoinfer": {
+        "prompt_chars": 1536,
+        "prompt_tokens": 338,
+        "rounds": [
+          {
+            "ok": true,
+            "latency_ms": 1231.6,
+            "ttft_ms": 1005.6,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 1234.6,
+            "ttft_ms": 1009.5,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 1238.8,
+            "ttft_ms": 1007.9,
+            "tokens": 8,
+            "error": null
+          }
+        ],
+        "median_ttft_ms": 1007.9,
+        "errors": 0
+      },
+      "llama-q8": {
+        "prompt_chars": 1536,
+        "prompt_tokens": 338,
+        "rounds": [
+          {
+            "ok": true,
+            "latency_ms": 562.9,
+            "ttft_ms": 501.7,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 583.8,
+            "ttft_ms": 523.3,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 573.8,
+            "ttft_ms": 514.5,
+            "tokens": 8,
+            "error": null
+          }
+        ],
+        "median_ttft_ms": 514.5,
+        "errors": 0
+      },
+      "llama-f16": {
+        "prompt_chars": 1536,
+        "prompt_tokens": 338,
+        "rounds": [
+          {
+            "ok": true,
+            "latency_ms": 519.9,
+            "ttft_ms": 431.3,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 516.8,
+            "ttft_ms": 431.1,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 521.9,
+            "ttft_ms": 435.0,
+            "tokens": 8,
+            "error": null
+          }
+        ],
+        "median_ttft_ms": 431.3,
+        "errors": 0
+      }
+    },
+    "1024": {
+      "nanoinfer": {
+        "prompt_chars": 6144,
+        "prompt_tokens": 1259,
+        "rounds": [
+          {
+            "ok": true,
+            "latency_ms": 4742.3,
+            "ttft_ms": 4402.0,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 4278.7,
+            "ttft_ms": 3950.5,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 3930.6,
+            "ttft_ms": 3613.0,
+            "tokens": 8,
+            "error": null
+          }
+        ],
+        "median_ttft_ms": 3950.5,
+        "errors": 0
+      },
+      "llama-q8": {
+        "prompt_chars": 6144,
+        "prompt_tokens": 1259,
+        "rounds": [
+          {
+            "ok": true,
+            "latency_ms": 1862.5,
+            "ttft_ms": 1779.2,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 1852.0,
+            "ttft_ms": 1772.9,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 1878.5,
+            "ttft_ms": 1803.4,
+            "tokens": 8,
+            "error": null
+          }
+        ],
+        "median_ttft_ms": 1779.2,
+        "errors": 0
+      },
+      "llama-f16": {
+        "prompt_chars": 6144,
+        "prompt_tokens": 1259,
+        "rounds": [
+          {
+            "ok": true,
+            "latency_ms": 1654.0,
+            "ttft_ms": 1548.4,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 1636.2,
+            "ttft_ms": 1531.9,
+            "tokens": 8,
+            "error": null
+          },
+          {
+            "ok": true,
+            "latency_ms": 1629.4,
+            "ttft_ms": 1521.6,
+            "tokens": 8,
+            "error": null
+          }
+        ],
+        "median_ttft_ms": 1531.9,
+        "errors": 0
+      }
+    }
+  }
+}
