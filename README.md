@@ -11,7 +11,7 @@ Byte-level BPE → transformer forward pass → paged KV cache → continuous ba
 [![CI](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml/badge.svg)](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![NumPy only](https://img.shields.io/badge/engine-NumPy-013243?logo=numpy&logoColor=white)](https://numpy.org/)
-[![Tests](https://img.shields.io/badge/tests-258-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-242-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
 [Architecture](docs/architecture.md) · [Design decisions](docs/design-decisions.md) · [Performance](docs/performance.md) · [Benchmarks](bench/results)
@@ -164,11 +164,12 @@ Two results worth reading the analysis for:
 
 ## Tests
 
-**258 tests**, offline, no checkpoint needed for 256 of them (a tiny randomly
-initialised model exercises every code path).
+**242 tests**, all offline: a tiny randomly initialised model exercises every code
+path, and the checkpoint tests build their own synthetic safetensors files. No
+weights download required to run the suite.
 
 ```bash
-pytest -q     # 258 passed
+pytest -q     # 242 passed
 ruff check .  # clean
 ```
 
@@ -269,7 +270,7 @@ nanoinfer/
 ├── examples/               # chat CLI, HTTP load test, curl recipes
 ├── notebooks/              # Colab CPU demo (free tier, no GPU)
 ├── docs/                   # architecture, ADRs, performance analysis
-└── tests/                  # 258 tests
+└── tests/                  # 242 tests
 ```
 
 ## License
