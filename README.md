@@ -14,11 +14,20 @@ Byte-level BPE → transformer forward pass → paged KV cache → continuous ba
 [![Tests](https://img.shields.io/badge/tests-257-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
-[Architecture](docs/architecture.md) · [Design decisions](docs/design-decisions.md) · [Performance](docs/performance.md) · [Benchmarks](bench/results)
+[Architecture](docs/architecture.md) · [Design decisions](docs/design-decisions.md) · [Performance](docs/performance.md) · [Benchmarks](bench/results) · [History](docs/HISTORY.md)
 
 </div>
 
 ---
+
+> **TL;DR** — a from-scratch LLM inference engine and OpenAI-compatible server in
+> pure NumPy (no torch, no vLLM, no Hugging Face runtime libraries). On 12 CPU
+> threads, SmolLM2-135M runs at **41 tok/s single-stream**, **136 tok/s at 16
+> concurrent**, **2.54x** from continuous batching and **24.6x** lower TTFT from
+> prefix caching. Every number regenerates from committed CSVs in
+> [bench/results](bench/results), and 257 offline tests pin the numerical
+> invariants. It is **not** a production server, and has **no GPU or quantization
+> path** — see [Limits, stated plainly](#limits-stated-plainly).
 
 ## Why this exists
 
