@@ -227,11 +227,17 @@ def create_app(
     # -- discovery ------------------------------------------------------------
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:
+        stats = engine.stats()
+        scheduler_errors = int(stats.get("scheduler_errors", 0))
         return {
-            "status": "ok",
+            # "degraded" means the engine loop caught an exception: it is still
+            # serving, but requests may be stalling, so surface it instead of
+            # reporting a flat "ok" while a request never finishes.
+            "status": "ok" if scheduler_errors == 0 else "degraded",
             "model": model_id,
             "engine_running": engine.is_running,
             "kv_cache_usage": round(engine.allocator.usage, 4),
+            "scheduler_errors": scheduler_errors,
         }
 
     @app.get("/stats")

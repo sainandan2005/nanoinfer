@@ -184,8 +184,11 @@ class BlockAllocator:
             return
         if block_hash in self._cache:
             return
-        if evict_if_full and len(self._cache) >= self.num_blocks:
-            self._evict_one()
+        if evict_if_full and len(self._cache) >= self.num_blocks and not self._evict_one():
+            # Nothing is evictable, so registering would make the cache larger
+            # than the pool it indexes. Stay private instead: the caller keeps
+            # its reference and frees the block as usual.
+            return
         self._cache[block_hash] = block
         self.ref_count[block] += 1
 
@@ -264,9 +267,13 @@ class BlockTable:
     def append_tokens(self, token_ids: Sequence[int]) -> None:
         self.token_ids.extend(token_ids)
         self.ensure_capacity(len(self.token_ids))
-        # Newly available positions may complete blocks; publish them so other
-        # requests can share this prefix while we are still running.
-        self.publish_completed_blocks()
+        # NOTE: publishing deliberately does NOT happen here. A token is appended to
+        # the sequence the moment it is sampled, but its K/V is only written on the
+        # *next* forward pass. Publishing at append time therefore hands other
+        # requests a block whose last slot still contains zeros (or stale data from
+        # a previous sequence), and an adopting request skips recomputing exactly
+        # those tokens. The engine calls `publish_computed_blocks()` after each
+        # forward pass instead, so only blocks whose K/V actually exists are shared.
 
     def slot_ids(self) -> np.ndarray:
         """Flat KV slot ids for every token currently in the table."""
@@ -327,16 +334,21 @@ class BlockTable:
             # sampled token and may want to fail cleanly rather than raise mid-adopt).
         return matched_blocks * self.block_size
 
-    def publish_completed_blocks(self) -> None:
-        """Add any newly-completed full blocks to the prefix cache.
+    def publish_computed_blocks(self) -> None:
+        """Publish only blocks whose K/V has actually been computed.
+
+        A block becomes shareable once every one of its tokens has been through the
+        model, i.e. once ``num_computed_tokens`` covers it. Publishing any earlier
+        (for example, as soon as the token *ids* fill the block) shares cache lines
+        that do not exist yet -- see the note in :meth:`append_tokens`.
 
         Incremental by construction: only blocks beyond the known hash chain are
-        hashed (one chain-hash per 16 tokens), so this is O(1) per token appended
+        hashed (one chain-hash per 16 tokens), so this is O(1) per token computed
         rather than O(context length) per scheduler step.
         """
         if not (self.enable_prefix_caching and self.allocator.enable_prefix_caching):
             return
-        complete = min(self.num_full_blocks, len(self.block_ids))
+        complete = min(self.num_computed_tokens // self.block_size, len(self.block_ids))
         if len(self._block_hashes) >= complete:
             return
         parent_hash = self._block_hashes[-1] if self._block_hashes else 0

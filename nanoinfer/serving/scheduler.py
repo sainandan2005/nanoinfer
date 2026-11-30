@@ -178,9 +178,13 @@ class Scheduler:
                 continue
 
             if request.block_table is None:
+                # Rebuild from *all* known tokens, not just the prompt: a sequence
+                # that was preempted after generating tokens must resume with its
+                # generated prefix too, otherwise num_tokens exceeds the table's
+                # token count and every later step fails.
                 table = BlockTable(
                     self.allocator,
-                    list(request.prompt_token_ids),
+                    list(request.all_token_ids()),
                     enable_prefix_caching=self.config.enable_prefix_caching,
                 )
                 request.block_table = table

@@ -73,7 +73,8 @@ def test_prefix_cache_shares_full_blocks():
     first = BlockTable(allocator, prompt)
     assert first.register_prefix() == 0  # nothing cached yet
     first.ensure_capacity(len(prompt))
-    first.publish_completed_blocks()
+    first.num_computed_tokens = first.num_tokens
+    first.publish_computed_blocks()
     used_after_first = allocator.num_used_blocks
 
     second = BlockTable(allocator, prompt)
@@ -100,7 +101,8 @@ def test_prefix_cache_never_reuses_whole_prompt():
 
     first = BlockTable(allocator, prompt)
     first.ensure_capacity(len(prompt))
-    first.publish_completed_blocks()
+    first.num_computed_tokens = first.num_tokens
+    first.publish_computed_blocks()
 
     second = BlockTable(allocator, prompt)
     matched = second.register_prefix()
@@ -120,7 +122,8 @@ def test_prefix_requires_matching_parent_chain():
 
     first = BlockTable(allocator, prefix_a)
     first.ensure_capacity(len(prefix_a))
-    first.publish_completed_blocks()
+    first.num_computed_tokens = first.num_tokens
+    first.publish_computed_blocks()
     second = BlockTable(allocator, prefix_b)
     assert second.register_prefix() == 0
 
@@ -130,7 +133,8 @@ def test_partial_block_is_not_shared():
     prompt = list(range(10))  # 2 full blocks + 2 tokens
     first = BlockTable(allocator, prompt)
     first.ensure_capacity(len(prompt))
-    first.publish_completed_blocks()
+    first.num_computed_tokens = first.num_tokens
+    first.publish_computed_blocks()
     second = BlockTable(allocator, prompt)
     # Only the 2 full blocks (8 tokens) can be adopted; the tail is still being written.
     assert second.register_prefix() == 8
@@ -140,7 +144,8 @@ def test_eviction_drops_only_unreferenced_blocks():
     allocator = BlockAllocator(num_blocks=2, block_size=4)
     keeper = BlockTable(allocator, list(range(8)))
     keeper.ensure_capacity(8)
-    keeper.publish_completed_blocks()
+    keeper.num_computed_tokens = 8
+    keeper.publish_computed_blocks()
 
     # Both blocks are referenced by `keeper` *and* by the cache (refcount 2), so the
     # pool cannot satisfy a new request and must fail rather than steal them.
@@ -159,7 +164,8 @@ def test_prefix_disabled_means_no_sharing():
     prompt = list(range(8))
     first = BlockTable(allocator, prompt, enable_prefix_caching=False)
     first.ensure_capacity(8)
-    first.publish_completed_blocks()
+    first.num_computed_tokens = first.num_tokens
+    first.publish_computed_blocks()
     second = BlockTable(allocator, prompt, enable_prefix_caching=False)
     assert second.register_prefix() == 0
     second.ensure_capacity(8)
@@ -188,3 +194,51 @@ def test_recompute_reset_keeps_tokens():
     assert table.num_blocks == 0
     assert table.num_computed_tokens == 0
     assert allocator.num_used_blocks == 0
+
+
+# -- publisher ordering -------------------------------------------------------
+# A block is only shareable once its K/V has been written. Sampled-but-not-yet-
+# computed tokens are the trap: the token id arrives one step before the forward
+# pass that produces its K/V, so "the block is full of token ids" is not the
+# same condition as "the block is full of K/V".
+
+
+def test_block_is_published_only_after_its_kv_is_computed():
+    allocator = BlockAllocator(num_blocks=32, block_size=4)
+    tokens = list(range(8))  # exactly two blocks
+
+    table = BlockTable(allocator, tokens)
+    table.ensure_capacity(8)
+    table.num_computed_tokens = 4  # first block computed, second still pending
+    table.publish_computed_blocks()
+    assert allocator.num_cached_blocks == 1
+
+    other = BlockTable(allocator, tokens)
+    assert other.register_prefix() == 4  # only the computed block may be adopted
+    other.release()
+
+    table.num_computed_tokens = 8
+    table.publish_computed_blocks()
+    assert allocator.num_cached_blocks == 2
+    table.release()
+
+
+def test_appending_a_token_does_not_publish_its_block():
+    """The exact blocker: a sampled token fills a block before its K/V exists."""
+    allocator = BlockAllocator(num_blocks=32, block_size=4)
+    table = BlockTable(allocator, list(range(3)))
+    table.ensure_capacity(3)
+    table.num_computed_tokens = 3
+
+    table.append_tokens([99])  # block is now "full" by token count ...
+    table.publish_computed_blocks()
+    assert allocator.num_cached_blocks == 0  # ... but token 99 has no K/V yet
+
+    table.num_computed_tokens = 4  # the next forward pass computes it
+    table.publish_computed_blocks()
+    assert allocator.num_cached_blocks == 1
+
+    other = BlockTable(allocator, list(range(3)) + [99])
+    assert other.register_prefix() == 0  # a whole-prefix match is never handed out
+    other.release()
+    table.release()

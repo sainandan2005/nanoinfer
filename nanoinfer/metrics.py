@@ -105,6 +105,14 @@ class EngineMetrics:
             "Prefill tokens skipped thanks to prefix caching",
             registry=self.registry,
         )
+        # A scheduler/forward bug must be visible, not silent: one counter that
+        # turns from 0 to non-zero is the difference between "the server is fine"
+        # and "the server is spinning on a broken request and lying about it".
+        self.scheduler_errors_total = Counter(
+            "nanoinfer_scheduler_errors_total",
+            "Exceptions raised inside the engine step loop (should stay at 0)",
+            registry=self.registry,
+        )
 
     # -- recording ------------------------------------------------------------
     def record_finish(
@@ -144,6 +152,9 @@ class EngineMetrics:
             self.prefix_cache_hits_total.inc(hits)
         if tokens_saved:
             self.prefix_cache_tokens_saved_total.inc(tokens_saved)
+
+    def record_scheduler_error(self) -> None:
+        self.scheduler_errors_total.inc()
 
     # -- exposition -----------------------------------------------------------
     def render(self) -> bytes:

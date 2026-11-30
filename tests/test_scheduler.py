@@ -40,6 +40,9 @@ def apply_step(scheduler: Scheduler):
         return None
     for row, request in enumerate(batch.requests):
         request.block_table.num_computed_tokens += batch.num_new_tokens[row]
+        # The engine publishes after every forward pass; mirror that here, or the
+        # scheduler-only tests would never make anything shareable.
+        request.block_table.publish_computed_blocks()
         if request.num_computed_tokens < request.num_tokens or request.is_finished:
             continue
         # Prefill finished: sample a (fake) token, which also appends it to the
@@ -88,6 +91,7 @@ def test_budget_is_never_exceeded():
         assert sum(batch.num_new_tokens) <= 10
         for row, request in enumerate(batch.requests):
             request.block_table.num_computed_tokens += batch.num_new_tokens[row]
+            request.block_table.publish_computed_blocks()
 
 
 def test_concurrency_capped_by_max_num_seqs():
@@ -226,3 +230,43 @@ def test_stats_shape():
         assert key in stats
     assert isinstance(stats["kv_cache"], dict)
     assert np.isfinite(stats["kv_cache"]["usage"])
+
+
+def test_admission_oom_replays_a_preempted_requests_generated_tokens():
+    """Blocker regression: the rebuilt table must contain prompt *and* generated tokens.
+
+    When admission ran out of KV memory it dropped the request's block table. The
+    next attempt rebuilt the table from ``prompt_token_ids`` only, so the sequence
+    knew fewer tokens than ``num_tokens`` claimed; ``_build_batch`` then raised
+    "wants N tokens but only M are known" on every step and the engine retried the
+    same broken state forever (a wedge, not an error).
+    """
+    scheduler, allocator = make_scheduler(
+        num_kv_blocks=3,
+        block_size=4,
+        max_model_len=1024,
+        enable_prefix_caching=False,
+    )
+    # `hog` occupies the whole pool so the resume request cannot be admitted yet.
+    hog = make_request(list(range(8)), max_tokens=8, request_id="hog")
+    scheduler.add(hog)
+    assert scheduler.schedule() is not None
+    hog.block_table.num_computed_tokens = 8
+    hog.record_token(7)  # one decoded token: 9 tokens over 3 blocks
+
+    resume = make_request(list(range(8)), max_tokens=4, request_id="resume")
+    resume.output_token_ids = [101, 102]  # generated before it was preempted
+    scheduler.add(resume)
+
+    # Admission OOM discards the table (it can be rebuilt) but the tokens survive.
+    scheduler.schedule()
+    assert resume.block_table is None
+    assert resume.all_token_ids() == list(range(8)) + [101, 102]
+
+    # Once memory is free the request must be admitted with its full token stream.
+    scheduler.abort("hog")
+    batch = scheduler.schedule()
+    assert batch is not None
+    assert batch.requests[0] is resume
+    assert batch.num_new_tokens == [10]
+    assert batch.batch.input_ids.tolist() == list(range(8)) + [101, 102]

@@ -90,6 +90,10 @@ class Engine:
         self._reported_cache_tokens = 0
         self._num_steps = 0
         self._num_forward_tokens = 0
+        # Exceptions swallowed by the loop below are counted rather than hidden:
+        # a spinning engine with no health signal is worse than a loud failure.
+        self._scheduler_errors = 0
+        self._last_scheduler_error: str | None = None
         self._started_at = time.time()
 
         self.model.kv_cache.reset()
@@ -272,6 +276,9 @@ class Engine:
         if table is None:  # pragma: no cover - invariant
             return
         table.num_computed_tokens += num_new_tokens
+        # Now that this row's K/V is in the pool, its completed blocks are safe to
+        # share with other requests (see BlockTable.append_tokens).
+        table.publish_computed_blocks()
         if request.num_computed_tokens < request.num_tokens:
             # Mid-prefill: this row only appended KV, nothing to sample yet.
             return
@@ -335,8 +342,15 @@ class Engine:
         while not self._stop.is_set():
             try:
                 busy = self.step()
-            except Exception:  # pragma: no cover - keep the loop alive
+            except Exception as exc:  # pragma: no cover - keep the loop alive
+                self._scheduler_errors += 1
+                self._last_scheduler_error = f"{type(exc).__name__}: {exc}"
+                self.metrics.record_scheduler_error()
                 logger.exception("scheduler step failed")
+                # Back off instead of retrying the same broken state at 100% CPU.
+                # The error is counted, exposed via /stats and /healthz, and
+                # alertable through nanoinfer_scheduler_errors_total.
+                self._stop.wait(0.01)
                 busy = False
             if busy:
                 self._publish_deltas()
@@ -412,6 +426,8 @@ class Engine:
             "uptime_seconds": round(time.time() - self._started_at, 3),
             "num_steps": self._num_steps,
             "num_forward_tokens": self._num_forward_tokens,
+            "scheduler_errors": self._scheduler_errors,
+            "scheduler_last_error": self._last_scheduler_error,
             "kv_cache_bytes": self.model.kv_cache.nbytes,
             "kv_cache_blocks": self.model.kv_cache.num_blocks,
             "block_size": self.model.kv_cache.block_size,

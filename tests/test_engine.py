@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import re
 import threading
 import time
 
@@ -200,5 +201,73 @@ def test_shared_prompt_between_requests(model_config, engine_config):
         assert done.acquire(timeout=30)
         # Greedy decoding of the same prompt must produce the same tokens.
         assert results["a"] == results["b"]
+    finally:
+        engine.stop()
+
+
+# -- prefix-cache publication ordering (blocker regression) -------------------
+
+
+def test_finishing_request_does_not_publish_an_uncomputed_block(model_config, engine_config):
+    """Blocker regression: never share a block whose last K/V row is still missing.
+
+    A request samples a token the moment it is generated, but that token's K/V is
+    only written by the *next* forward pass. If the request finishes before that
+    step (max_tokens=1, a stop token, or a client disconnect), the block holding
+    the uncomputed token must not enter the prefix cache.
+    """
+    engine = make_engine(config=model_config, engine_config=engine_config, seed=4, start=True)
+    try:
+        prompt = list(range(15))  # 3 full blocks of 4, plus 3 tokens
+        tokens, finish = collect(engine, prompt, greedy_params(max_tokens=1))
+        assert len(tokens) == 1
+        assert finish.finish_reason == FinishReason.LENGTH.value
+        # Only the three blocks the prefill actually computed are shareable; the
+        # fourth was filled by the sampled token and never computed.
+        assert engine.allocator.num_cached_blocks == 3
+    finally:
+        engine.stop()
+
+
+def test_prefix_adoption_is_identical_to_recomputing(model_config, engine_config):
+    """Adopting a cached prefix must produce exactly the tokens of a cold engine."""
+    prompt = list(range(15))
+    cached = make_engine(config=model_config, engine_config=engine_config, seed=6, start=True)
+    cold = make_engine(
+        config=model_config,
+        engine_config=tiny_engine_config(enable_prefix_caching=False),
+        seed=6,
+        start=True,
+    )
+    try:
+        # A finishes right on a block boundary: the token that fills the fourth
+        # block is sampled but never computed (see the test above).
+        first, _ = collect(cached, prompt, greedy_params(max_tokens=1))
+        shared = prompt + first  # 16 tokens = 4 full blocks
+        follow = shared + [5, 6, 7, 8, 9]  # 21 tokens: adoption must not back off
+
+        cached_tokens, _ = collect(cached, follow, greedy_params(max_tokens=4))
+        cold_tokens, _ = collect(cold, follow, greedy_params(max_tokens=4))
+        assert cached_tokens == cold_tokens
+        assert cached.scheduler.prefix_cache_tokens_saved > 0
+    finally:
+        cached.stop()
+        cold.stop()
+
+
+def test_scheduler_errors_are_counted_not_hidden():
+    """A step-loop exception must be visible (stats + metric), not swallowed silently."""
+    engine = make_engine(start=False)
+    engine.scheduler.schedule = lambda: (_ for _ in ()).throw(RuntimeError("boom"))  # type: ignore[method-assign]
+    engine.start()
+    try:
+        deadline = time.perf_counter() + 5
+        while engine.stats()["scheduler_errors"] == 0 and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        assert engine.stats()["scheduler_errors"] >= 1
+        assert "boom" in (engine.stats()["scheduler_last_error"] or "")
+        rendered = engine.metrics.render()
+        match = re.search(rb"nanoinfer_scheduler_errors_total ([\d.]+)", rendered)
+        assert match is not None and float(match.group(1)) >= 1
     finally:
         engine.stop()
