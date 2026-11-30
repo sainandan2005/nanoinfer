@@ -1,3 +1,3 @@
 name,concurrency,num_requests,prompt_tokens,output_tokens_per_request,total_output_tokens,wall_seconds,throughput_tok_s,decode_tok_s,ttft_mean_ms,ttft_p95_ms,itl_mean_ms,itl_p95_ms,request_mean_ms,kv_peak_blocks,kv_total_blocks,prefix_cache_hits,prefix_cache_saved_tokens,runs,throughput_min_tok_s,throughput_max_tok_s,ttft_mean_min_ms,ttft_mean_max_ms,mode,ttft_speedup_median,ttft_speedup_min,ttft_speedup_max,pairs
-prefix-off,8,8,512,16,128,31.278,4.09,27.82,26963.8,26964.6,287.5,301.1,31276.9,264,1024,0,0,3,4.04,4.11,26879.7,27280.5,disabled,,,,
-prefix-on,8,8,512,16,128,5.409,23.66,28.54,1202.9,1203.1,280.3,288.2,5407.9,48,1024,8,3968,3,23.36,23.66,1177.8,1238.2,enabled,22.35,21.78,23.16,3
+prefix-off,8,8,512,16,128,24.998,5.12,29.47,20925.3,20925.7,271.5,293.5,24997.6,264,1024,0,0,3,5.07,5.19,20637.9,21263.5,disabled,,,,
+prefix-on,8,8,512,16,128,4.785,26.75,30.9,900.3,900.5,258.9,265.7,4783.8,48,1024,8,3968,3,26.08,26.75,867.1,947.4,enabled,23.24,21.78,24.52,3

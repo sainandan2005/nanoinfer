@@ -19,10 +19,10 @@
 <text x="425.5" y="390" font-size="11" fill="#374151" text-anchor="middle">256</text>
 <text x="588.6" y="390" font-size="11" fill="#374151" text-anchor="middle">1024</text>
 <text x="344.0" y="372" font-size="11" fill="#374151" text-anchor="middle">prompt tokens (prefill, log-spaced)</text>
-<polyline points="99.4,323.4 262.5,317.3 425.5,285.3 588.6,88.1" fill="none" stroke="#2563eb" stroke-width="2"/>
-<circle cx="99.4" cy="323.4" r="3.2" fill="#2563eb"/>
-<circle cx="262.5" cy="317.3" r="3.2" fill="#2563eb"/>
-<circle cx="425.5" cy="285.3" r="3.2" fill="#2563eb"/>
-<circle cx="588.6" cy="88.1" r="3.2" fill="#2563eb"/>
+<polyline points="99.4,322.3 262.5,315.2 425.5,273.6 588.6,86.3" fill="none" stroke="#2563eb" stroke-width="2"/>
+<circle cx="99.4" cy="322.3" r="3.2" fill="#2563eb"/>
+<circle cx="262.5" cy="315.2" r="3.2" fill="#2563eb"/>
+<circle cx="425.5" cy="273.6" r="3.2" fill="#2563eb"/>
+<circle cx="588.6" cy="86.3" r="3.2" fill="#2563eb"/>
 <text x="66" y="58" font-size="11" fill="#6b7280">prefill is O(prompt) work for one output token</text>
 </svg>

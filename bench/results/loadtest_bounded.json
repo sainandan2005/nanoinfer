@@ -1,0 +1,52 @@
+{
+  "config": {
+    "base_url": "http://127.0.0.1:8012/v1",
+    "model": "smollm2-135m",
+    "offered_rate_per_s": 4.0,
+    "duration_s": 8.0,
+    "max_tokens": 24,
+    "stream": true,
+    "max_inflight": 256,
+    "prompt": "Explain continuous batching in one sentence."
+  },
+  "offered": 24,
+  "arrived": 24,
+  "client_backlog_dropped": 0,
+  "completed": 24,
+  "ok": 18,
+  "statuses": {
+    "200": 18,
+    "429": 6
+  },
+  "errors_sample": [
+    "{\"error\":{\"message\":\"server at capacity: 4 request(s) waiting (max_waiting_requests=4); retry after 1s\",\"type\":\"server_overloaded\",\"param\":null,\"code\":null}}",
+    "{\"error\":{\"message\":\"server at capacity: 5 request(s) waiting (max_waiting_requests=4); retry after 1s\",\"type\":\"server_overloaded\",\"param\":null,\"code\":null}}",
+    "{\"error\":{\"message\":\"server at capacity: 5 request(s) waiting (max_waiting_requests=4); retry after 1s\",\"type\":\"server_overloaded\",\"param\":null,\"code\":null}}",
+    "{\"error\":{\"message\":\"server at capacity: 5 request(s) waiting (max_waiting_requests=4); retry after 1s\",\"type\":\"server_overloaded\",\"param\":null,\"code\":null}}",
+    "{\"error\":{\"message\":\"server at capacity: 4 request(s) waiting (max_waiting_requests=4); retry after 1s\",\"type\":\"server_overloaded\",\"param\":null,\"code\":null}}"
+  ],
+  "error_count": 6,
+  "throughput_tok_s": 39.84,
+  "achieved_req_s": 2.21,
+  "wall_s": 10.84,
+  "latency_mean_ms": 2363.1,
+  "latency_p50_ms": 3119.6,
+  "latency_p95_ms": 4089.1,
+  "ttft_p50_ms": 1012.5,
+  "ttft_p95_ms": 1925.8,
+  "server": {
+    "max_waiting": 5,
+    "max_running": 4,
+    "max_kv_used": 8,
+    "kv_blocks": 8,
+    "rejected_total": 6,
+    "scheduler_errors": 0
+  },
+  "block_leak_check": {
+    "kv_used_before": 0,
+    "kv_used_after": 3,
+    "kv_cached_after": 3,
+    "kv_live_after": 0,
+    "leaked": false
+  }
+}

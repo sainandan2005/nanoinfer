@@ -1,0 +1,45 @@
+{
+  "config": {
+    "base_url": "http://127.0.0.1:8013/v1",
+    "model": "smollm2-135m",
+    "offered_rate_per_s": 4.0,
+    "duration_s": 8.0,
+    "max_tokens": 24,
+    "stream": true,
+    "max_inflight": 256,
+    "prompt": "Explain continuous batching in one sentence."
+  },
+  "offered": 24,
+  "arrived": 24,
+  "client_backlog_dropped": 0,
+  "completed": 24,
+  "ok": 24,
+  "statuses": {
+    "200": 24
+  },
+  "errors_sample": [],
+  "error_count": 0,
+  "throughput_tok_s": 40.96,
+  "achieved_req_s": 1.71,
+  "wall_s": 14.06,
+  "latency_mean_ms": 4163.5,
+  "latency_p50_ms": 4125.0,
+  "latency_p95_ms": 6392.4,
+  "ttft_p50_ms": 2170.8,
+  "ttft_p95_ms": 4504.2,
+  "server": {
+    "max_waiting": 10,
+    "max_running": 4,
+    "max_kv_used": 8,
+    "kv_blocks": 8,
+    "rejected_total": 0,
+    "scheduler_errors": 0
+  },
+  "block_leak_check": {
+    "kv_used_before": 0,
+    "kv_used_after": 3,
+    "kv_cached_after": 3,
+    "kv_live_after": 0,
+    "leaked": false
+  }
+}

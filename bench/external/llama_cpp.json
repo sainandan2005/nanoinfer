@@ -1,0 +1,1151 @@
+{
+  "schema": "nanoinfer.external-baseline/1",
+  "generated_utc": "2026-11-30T16:27:54+00:00",
+  "repo": {
+    "name": "nanoinfer",
+    "commit": "0c67fa3545c14c73b8118085fb0e3da121957df4",
+    "commit_short": "0c67fa3",
+    "version": "0.1.0",
+    "measured_from": "git archive HEAD extracted to a scratch dir (the checked-out tree had uncommitted WIP from another agent at measurement time; both were measured, see windows)"
+  },
+  "environment": {
+    "os": "Windows 10.0.26300 (platform Windows-10-10.0.26300-SP0)",
+    "cpu": "Intel Core 7 150U (Raptor Lake-U hybrid, 2 P-cores + 8 E-cores)",
+    "cpu_threads": 12,
+    "ram_gib": 15.7,
+    "gpu": "none used (CPU-only build; n_gpu_layers=-1, backends='CPU')",
+    "python": "3.11.9",
+    "numpy": "2.4.6",
+    "numpy_blas": "scipy-openblas 0.3.31.188.0",
+    "nanoinfer_blas_threads": "2 (default_blas_threads cap on a 12-thread box; overridable with --blas-threads)"
+  },
+  "llama_cpp": {
+    "version": "1.1.0-dev",
+    "build_number": 12774,
+    "build_commit": "171527522",
+    "compiler": "Clang 22.1.8 for Windows x86_64",
+    "release_asset": "llama-b12774-bin-win-cpu-x64.zip",
+    "release_asset_bytes": 25288075,
+    "cpu_backend_dll": "ggml-cpu-alderlake.dll (runtime microarchitecture dispatch)",
+    "asset_note": "the suggested bin-win-avx2-x64 asset does not exist in this release; the consolidated win-cpu-x64 zip is the current CPU build and dispatches per-uarch at runtime",
+    "gguf_source": "HuggingFace bartowski/SmolLM2-135M-Instruct-GGUF",
+    "gguf_source_note": "HuggingFaceTB/SmolLM2-135M-Instruct-GGUF API returned HTTP 401, so the bartowski mirror was used"
+  },
+  "models": {
+    "nanoinfer": {
+      "path": "models/smollm2-135m/model.safetensors",
+      "bytes_on_disk": 269060552,
+      "disk_dtype": "BF16 (272 tensors in the safetensors header)",
+      "compute_dtype": "float32 (upcast at load; 538060032 bytes resident, from bench/results/environment.json)",
+      "params": 134515008,
+      "tokenizer": "models/smollm2-135m/tokenizer.json (pure-Python BPE)"
+    },
+    "llama_cpp_q8_0": {
+      "path": ".tmp-dsh-tools/gguf/SmolLM2-135M-Instruct-Q8_0.gguf",
+      "bytes_on_disk": 144811360,
+      "llama_cpp_model_size_bytes": 143025408
+    },
+    "llama_cpp_f16": {
+      "path": ".tmp-dsh-tools/gguf/SmolLM2-135M-Instruct-f16.gguf",
+      "bytes_on_disk": 270885952,
+      "llama_cpp_model_size_bytes": 269100288
+    }
+  },
+  "config": {
+    "prompt": "Once upon a time, there was a curious little robot who wanted to learn how to paint",
+    "prompt_tokens": 18,
+    "prompt_token_ids_nanoinfer": [
+      6403,
+      1980,
+      253,
+      655,
+      28,
+      665,
+      436,
+      253,
+      7436,
+      1838,
+      8085,
+      617,
+      4146,
+      288,
+      835,
+      638,
+      288,
+      7670
+    ],
+    "chat_template": "none (raw completion; --no-chat / -no-cnv)",
+    "sampling": "greedy (temperature 0, top-k 1, top-p 1.0, repeat penalty 1.0)",
+    "max_tokens": 32,
+    "threads": {
+      "llama_cpp": 12,
+      "nanoinfer_blas": 2
+    },
+    "repeats": 3,
+    "measurement_windows": [
+      "window A: 2026-11-30 ~21:33 IST, llama-bench first pass (background load not sampled; later shown to be contended)",
+      "window B: 2026-11-30 ~21:41 IST, quiet window, 3 interleaved rounds, background load 10.3 CPU-s / 20.1 wall-s = 0.51 of 12 cores busy",
+      "window C: 2026-11-30 ~21:52 IST, pristine-HEAD paired rerun (llama-completion + nanoinfer), background load 1.06 of 12 cores"
+    ]
+  },
+  "medians": {
+    "primary_same_prompt_12_threads": {
+      "llama_cpp_q8_0_decode_tok_s": {
+        "median": 116.32,
+        "range": [
+          99.11,
+          125.96
+        ],
+        "samples": [
+          116.32,
+          125.96,
+          99.11
+        ]
+      },
+      "llama_cpp_f16_decode_tok_s": {
+        "median": 78.55,
+        "range": [
+          69.02,
+          82.86
+        ],
+        "samples": [
+          82.86,
+          78.55,
+          69.02
+        ]
+      },
+      "llama_cpp_q8_0_prompt_eval_ms": {
+        "median": 32.02,
+        "samples": [
+          32.02,
+          34.8,
+          26.23
+        ]
+      },
+      "llama_cpp_f16_prompt_eval_ms": {
+        "median": 28.09,
+        "samples": [
+          31.87,
+          27.11,
+          28.09
+        ]
+      },
+      "nanoinfer_decode_tok_s": {
+        "median": 33.66,
+        "range": [
+          31.38,
+          33.84
+        ],
+        "samples": [
+          33.84,
+          33.66,
+          31.38
+        ]
+      },
+      "nanoinfer_printed_e2e_tok_s": {
+        "median": 31.3,
+        "samples": [
+          31.4,
+          31.3,
+          29.7
+        ]
+      },
+      "nanoinfer_ttft_ms": {
+        "median": 99,
+        "samples": [
+          104,
+          99,
+          92
+        ]
+      },
+      "ratio_q8_0_over_nanoinfer_decode": {
+        "median_of_per_round_ratios": 3.44,
+        "per_round": [
+          3.44,
+          3.74,
+          3.16
+        ]
+      },
+      "ratio_f16_over_nanoinfer_decode": {
+        "median_of_per_round_ratios": 2.33,
+        "per_round": [
+          2.45,
+          2.33,
+          2.2
+        ]
+      },
+      "ratio_ttft_llama_over_nanoinfer": {
+        "q8_0": 0.32,
+        "f16": 0.28,
+        "note": "llama.cpp time-to-first-token divided by nanoinfer TTFT; below 1 means llama.cpp is faster"
+      },
+      "speedup_ttft_nano_over_llama": {
+        "q8_0": 3.09,
+        "f16": 3.52,
+        "note": "how many times faster llama.cpp reaches the first token"
+      }
+    },
+    "cross_check_working_tree": {
+      "llama_cpp_q8_0_decode_tok_s": {
+        "median": 98.59,
+        "range": [
+          89.17,
+          101.05
+        ],
+        "samples": [
+          98.59,
+          89.17,
+          101.05
+        ]
+      },
+      "llama_cpp_f16_decode_tok_s": {
+        "median": 75.7,
+        "range": [
+          66.59,
+          76.43
+        ],
+        "samples": [
+          66.59,
+          76.43,
+          75.7
+        ]
+      },
+      "llama_cpp_q8_0_prompt_eval_ms": {
+        "median": 36.61,
+        "samples": [
+          39.14,
+          36.61,
+          29.48
+        ]
+      },
+      "llama_cpp_f16_prompt_eval_ms": {
+        "median": 27.64,
+        "samples": [
+          34.78,
+          27.64,
+          26.05
+        ]
+      },
+      "nanoinfer_decode_tok_s": {
+        "median": 32.67,
+        "range": [
+          30.75,
+          33.12
+        ],
+        "samples": [
+          30.75,
+          33.12,
+          32.67
+        ]
+      },
+      "nanoinfer_printed_e2e_tok_s": {
+        "median": 30.1,
+        "samples": [
+          28.3,
+          30.4,
+          30.1
+        ]
+      },
+      "nanoinfer_ttft_ms": {
+        "median": 114,
+        "samples": [
+          122,
+          114,
+          111
+        ]
+      },
+      "ratio_q8_0_over_nanoinfer_decode": {
+        "median_of_per_round_ratios": 3.09,
+        "per_round": [
+          3.21,
+          2.69,
+          3.09
+        ]
+      },
+      "ratio_f16_over_nanoinfer_decode": {
+        "median_of_per_round_ratios": 2.31,
+        "per_round": [
+          2.17,
+          2.31,
+          2.32
+        ]
+      },
+      "ratio_ttft_llama_over_nanoinfer": {
+        "q8_0": 0.32,
+        "f16": 0.24,
+        "note": "llama.cpp time-to-first-token divided by nanoinfer TTFT; below 1 means llama.cpp is faster"
+      },
+      "speedup_ttft_nano_over_llama": {
+        "q8_0": 3.11,
+        "f16": 4.12,
+        "note": "how many times faster llama.cpp reaches the first token"
+      }
+    }
+  },
+  "windows": {
+    "C_pristine_head_paired": {
+      "rounds": {
+        "1": {
+          "llama_completion_q8_0": {
+            "prompt_eval_ms": 32.02,
+            "eval_runs": 31,
+            "decode_ms_per_token": 8.6,
+            "decode_tok_s": 116.32,
+            "load_time_ms": 166.0
+          },
+          "llama_completion_f16": {
+            "prompt_eval_ms": 31.87,
+            "eval_runs": 31,
+            "decode_ms_per_token": 12.07,
+            "decode_tok_s": 82.86,
+            "load_time_ms": 200.7
+          },
+          "nanoinfer": {
+            "tokens_generated": 32,
+            "wall_seconds": 1.02,
+            "printed_end_to_end_tok_s": 31.4,
+            "ttft_ms": 104,
+            "derived_decode_tok_s": 33.84,
+            "note": "printed tok/s is n_tokens/wall and includes TTFT; derived_decode uses (n-1)/(wall-ttft) to match llama.cpp's 31 eval runs"
+          }
+        },
+        "2": {
+          "llama_completion_q8_0": {
+            "prompt_eval_ms": 34.8,
+            "eval_runs": 31,
+            "decode_ms_per_token": 7.94,
+            "decode_tok_s": 125.96,
+            "load_time_ms": 193.9
+          },
+          "llama_completion_f16": {
+            "prompt_eval_ms": 27.11,
+            "eval_runs": 31,
+            "decode_ms_per_token": 12.73,
+            "decode_tok_s": 78.55,
+            "load_time_ms": 196.2
+          },
+          "nanoinfer": {
+            "tokens_generated": 32,
+            "wall_seconds": 1.02,
+            "printed_end_to_end_tok_s": 31.3,
+            "ttft_ms": 99,
+            "derived_decode_tok_s": 33.66,
+            "note": "printed tok/s is n_tokens/wall and includes TTFT; derived_decode uses (n-1)/(wall-ttft) to match llama.cpp's 31 eval runs"
+          }
+        },
+        "3": {
+          "llama_completion_q8_0": {
+            "prompt_eval_ms": 26.23,
+            "eval_runs": 31,
+            "decode_ms_per_token": 10.09,
+            "decode_tok_s": 99.11,
+            "load_time_ms": 158.2
+          },
+          "llama_completion_f16": {
+            "prompt_eval_ms": 28.09,
+            "eval_runs": 31,
+            "decode_ms_per_token": 14.49,
+            "decode_tok_s": 69.02,
+            "load_time_ms": 201.3
+          },
+          "nanoinfer": {
+            "tokens_generated": 32,
+            "wall_seconds": 1.08,
+            "printed_end_to_end_tok_s": 29.7,
+            "ttft_ms": 92,
+            "derived_decode_tok_s": 31.38,
+            "note": "printed tok/s is n_tokens/wall and includes TTFT; derived_decode uses (n-1)/(wall-ttft) to match llama.cpp's 31 eval runs"
+          }
+        }
+      },
+      "summary": {
+        "llama_cpp_q8_0_decode_tok_s": {
+          "median": 116.32,
+          "range": [
+            99.11,
+            125.96
+          ],
+          "samples": [
+            116.32,
+            125.96,
+            99.11
+          ]
+        },
+        "llama_cpp_f16_decode_tok_s": {
+          "median": 78.55,
+          "range": [
+            69.02,
+            82.86
+          ],
+          "samples": [
+            82.86,
+            78.55,
+            69.02
+          ]
+        },
+        "llama_cpp_q8_0_prompt_eval_ms": {
+          "median": 32.02,
+          "samples": [
+            32.02,
+            34.8,
+            26.23
+          ]
+        },
+        "llama_cpp_f16_prompt_eval_ms": {
+          "median": 28.09,
+          "samples": [
+            31.87,
+            27.11,
+            28.09
+          ]
+        },
+        "nanoinfer_decode_tok_s": {
+          "median": 33.66,
+          "range": [
+            31.38,
+            33.84
+          ],
+          "samples": [
+            33.84,
+            33.66,
+            31.38
+          ]
+        },
+        "nanoinfer_printed_e2e_tok_s": {
+          "median": 31.3,
+          "samples": [
+            31.4,
+            31.3,
+            29.7
+          ]
+        },
+        "nanoinfer_ttft_ms": {
+          "median": 99,
+          "samples": [
+            104,
+            99,
+            92
+          ]
+        },
+        "ratio_q8_0_over_nanoinfer_decode": {
+          "median_of_per_round_ratios": 3.44,
+          "per_round": [
+            3.44,
+            3.74,
+            3.16
+          ]
+        },
+        "ratio_f16_over_nanoinfer_decode": {
+          "median_of_per_round_ratios": 2.33,
+          "per_round": [
+            2.45,
+            2.33,
+            2.2
+          ]
+        },
+        "ratio_ttft_llama_over_nanoinfer": {
+          "q8_0": 0.32,
+          "f16": 0.28,
+          "note": "llama.cpp time-to-first-token divided by nanoinfer TTFT; below 1 means llama.cpp is faster"
+        },
+        "speedup_ttft_nano_over_llama": {
+          "q8_0": 3.09,
+          "f16": 3.52,
+          "note": "how many times faster llama.cpp reaches the first token"
+        }
+      }
+    },
+    "B_working_tree_paired": {
+      "rounds": {
+        "1": {
+          "llama_completion_q8_0": {
+            "prompt_eval_ms": 39.14,
+            "eval_runs": 31,
+            "decode_ms_per_token": 10.14,
+            "decode_tok_s": 98.59,
+            "load_time_ms": 165.9
+          },
+          "llama_completion_f16": {
+            "prompt_eval_ms": 34.78,
+            "eval_runs": 31,
+            "decode_ms_per_token": 15.02,
+            "decode_tok_s": 66.59,
+            "load_time_ms": 199.7
+          },
+          "nanoinfer": {
+            "tokens_generated": 32,
+            "wall_seconds": 1.13,
+            "printed_end_to_end_tok_s": 28.3,
+            "ttft_ms": 122,
+            "derived_decode_tok_s": 30.75,
+            "note": "printed tok/s is n_tokens/wall and includes TTFT; derived_decode uses (n-1)/(wall-ttft) to match llama.cpp's 31 eval runs"
+          }
+        },
+        "2": {
+          "llama_completion_q8_0": {
+            "prompt_eval_ms": 36.61,
+            "eval_runs": 31,
+            "decode_ms_per_token": 11.22,
+            "decode_tok_s": 89.17,
+            "load_time_ms": 158.2
+          },
+          "llama_completion_f16": {
+            "prompt_eval_ms": 27.64,
+            "eval_runs": 31,
+            "decode_ms_per_token": 13.08,
+            "decode_tok_s": 76.43,
+            "load_time_ms": 204.9
+          },
+          "nanoinfer": {
+            "tokens_generated": 32,
+            "wall_seconds": 1.05,
+            "printed_end_to_end_tok_s": 30.4,
+            "ttft_ms": 114,
+            "derived_decode_tok_s": 33.12,
+            "note": "printed tok/s is n_tokens/wall and includes TTFT; derived_decode uses (n-1)/(wall-ttft) to match llama.cpp's 31 eval runs"
+          }
+        },
+        "3": {
+          "llama_completion_q8_0": {
+            "prompt_eval_ms": 29.48,
+            "eval_runs": 31,
+            "decode_ms_per_token": 9.9,
+            "decode_tok_s": 101.05,
+            "load_time_ms": 160.0
+          },
+          "llama_completion_f16": {
+            "prompt_eval_ms": 26.05,
+            "eval_runs": 31,
+            "decode_ms_per_token": 13.21,
+            "decode_tok_s": 75.7,
+            "load_time_ms": 196.9
+          },
+          "nanoinfer": {
+            "tokens_generated": 32,
+            "wall_seconds": 1.06,
+            "printed_end_to_end_tok_s": 30.1,
+            "ttft_ms": 111,
+            "derived_decode_tok_s": 32.67,
+            "note": "printed tok/s is n_tokens/wall and includes TTFT; derived_decode uses (n-1)/(wall-ttft) to match llama.cpp's 31 eval runs"
+          }
+        }
+      },
+      "summary": {
+        "llama_cpp_q8_0_decode_tok_s": {
+          "median": 98.59,
+          "range": [
+            89.17,
+            101.05
+          ],
+          "samples": [
+            98.59,
+            89.17,
+            101.05
+          ]
+        },
+        "llama_cpp_f16_decode_tok_s": {
+          "median": 75.7,
+          "range": [
+            66.59,
+            76.43
+          ],
+          "samples": [
+            66.59,
+            76.43,
+            75.7
+          ]
+        },
+        "llama_cpp_q8_0_prompt_eval_ms": {
+          "median": 36.61,
+          "samples": [
+            39.14,
+            36.61,
+            29.48
+          ]
+        },
+        "llama_cpp_f16_prompt_eval_ms": {
+          "median": 27.64,
+          "samples": [
+            34.78,
+            27.64,
+            26.05
+          ]
+        },
+        "nanoinfer_decode_tok_s": {
+          "median": 32.67,
+          "range": [
+            30.75,
+            33.12
+          ],
+          "samples": [
+            30.75,
+            33.12,
+            32.67
+          ]
+        },
+        "nanoinfer_printed_e2e_tok_s": {
+          "median": 30.1,
+          "samples": [
+            28.3,
+            30.4,
+            30.1
+          ]
+        },
+        "nanoinfer_ttft_ms": {
+          "median": 114,
+          "samples": [
+            122,
+            114,
+            111
+          ]
+        },
+        "ratio_q8_0_over_nanoinfer_decode": {
+          "median_of_per_round_ratios": 3.09,
+          "per_round": [
+            3.21,
+            2.69,
+            3.09
+          ]
+        },
+        "ratio_f16_over_nanoinfer_decode": {
+          "median_of_per_round_ratios": 2.31,
+          "per_round": [
+            2.17,
+            2.31,
+            2.32
+          ]
+        },
+        "ratio_ttft_llama_over_nanoinfer": {
+          "q8_0": 0.32,
+          "f16": 0.24,
+          "note": "llama.cpp time-to-first-token divided by nanoinfer TTFT; below 1 means llama.cpp is faster"
+        },
+        "speedup_ttft_nano_over_llama": {
+          "q8_0": 3.11,
+          "f16": 4.12,
+          "note": "how many times faster llama.cpp reaches the first token"
+        }
+      }
+    },
+    "A_llama_bench_first_pass": {
+      "q8_0": {
+        "pp": {
+          "n_prompt": 32,
+          "n_gen": 0,
+          "n_threads": 12,
+          "samples_tok_s": [
+            598.16,
+            951.85,
+            944.16
+          ],
+          "samples_ns": [
+            53497200,
+            33618700,
+            33892700
+          ],
+          "median_tok_s": 944.16,
+          "mean_tok_s": 831.39,
+          "stddev_tok_s": 202.02,
+          "model_size_bytes": 143025408,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        },
+        "tg": {
+          "n_prompt": 0,
+          "n_gen": 32,
+          "n_threads": 12,
+          "samples_tok_s": [
+            135.97,
+            131.79,
+            136.34
+          ],
+          "samples_ns": [
+            235349100,
+            242802000,
+            234709600
+          ],
+          "median_tok_s": 135.97,
+          "mean_tok_s": 134.7,
+          "stddev_tok_s": 2.52,
+          "model_size_bytes": 143025408,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        }
+      },
+      "f16": {
+        "pp": {
+          "n_prompt": 32,
+          "n_gen": 0,
+          "n_threads": 12,
+          "samples_tok_s": [
+            624.62,
+            578.77,
+            662.63
+          ],
+          "samples_ns": [
+            51231000,
+            55289300,
+            48292200
+          ],
+          "median_tok_s": 624.62,
+          "mean_tok_s": 622.01,
+          "stddev_tok_s": 41.99,
+          "model_size_bytes": 269100288,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        },
+        "tg": {
+          "n_prompt": 0,
+          "n_gen": 32,
+          "n_threads": 12,
+          "samples_tok_s": [
+            50.31,
+            56.4,
+            55.22
+          ],
+          "samples_ns": [
+            636084600,
+            567361400,
+            579540500
+          ],
+          "median_tok_s": 55.22,
+          "mean_tok_s": 53.98,
+          "stddev_tok_s": 3.23,
+          "model_size_bytes": 269100288,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        }
+      }
+    },
+    "B_llama_bench_quiet_window": {
+      "q8_0": {
+        "pp": {
+          "n_prompt": 32,
+          "n_gen": 0,
+          "n_threads": 12,
+          "samples_tok_s": [
+            774.37,
+            687.85,
+            666.02
+          ],
+          "samples_ns": [
+            41324200,
+            46521800,
+            48046300
+          ],
+          "median_tok_s": 687.85,
+          "mean_tok_s": 709.41,
+          "stddev_tok_s": 57.3,
+          "model_size_bytes": 143025408,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        },
+        "tg": {
+          "n_prompt": 0,
+          "n_gen": 32,
+          "n_threads": 12,
+          "samples_tok_s": [
+            106.1,
+            88.23,
+            100.66
+          ],
+          "samples_ns": [
+            301608200,
+            362677100,
+            317891400
+          ],
+          "median_tok_s": 100.66,
+          "mean_tok_s": 98.33,
+          "stddev_tok_s": 9.16,
+          "model_size_bytes": 143025408,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        }
+      },
+      "f16": {
+        "pp": {
+          "n_prompt": 32,
+          "n_gen": 0,
+          "n_threads": 12,
+          "samples_tok_s": [
+            858.53,
+            767.93,
+            556.71
+          ],
+          "samples_ns": [
+            37273100,
+            41670500,
+            57480600
+          ],
+          "median_tok_s": 767.93,
+          "mean_tok_s": 727.72,
+          "stddev_tok_s": 154.87,
+          "model_size_bytes": 269100288,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        },
+        "tg": {
+          "n_prompt": 0,
+          "n_gen": 32,
+          "n_threads": 12,
+          "samples_tok_s": [
+            69.32,
+            80.85,
+            95.42
+          ],
+          "samples_ns": [
+            461596500,
+            395810100,
+            335366000
+          ],
+          "median_tok_s": 80.85,
+          "mean_tok_s": 81.86,
+          "stddev_tok_s": 13.08,
+          "model_size_bytes": 269100288,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        }
+      }
+    }
+  },
+  "llama_bench_canonical": {
+    "config": {
+      "n_prompt": 32,
+      "n_gen": 32,
+      "threads": 12,
+      "repeats": 3,
+      "prompt": "llama-bench's own synthetic 32-token prompt (not the natural prompt)"
+    },
+    "quiet_window": {
+      "q8_0": {
+        "pp": {
+          "n_prompt": 32,
+          "n_gen": 0,
+          "n_threads": 12,
+          "samples_tok_s": [
+            774.37,
+            687.85,
+            666.02
+          ],
+          "samples_ns": [
+            41324200,
+            46521800,
+            48046300
+          ],
+          "median_tok_s": 687.85,
+          "mean_tok_s": 709.41,
+          "stddev_tok_s": 57.3,
+          "model_size_bytes": 143025408,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        },
+        "tg": {
+          "n_prompt": 0,
+          "n_gen": 32,
+          "n_threads": 12,
+          "samples_tok_s": [
+            106.1,
+            88.23,
+            100.66
+          ],
+          "samples_ns": [
+            301608200,
+            362677100,
+            317891400
+          ],
+          "median_tok_s": 100.66,
+          "mean_tok_s": 98.33,
+          "stddev_tok_s": 9.16,
+          "model_size_bytes": 143025408,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        }
+      },
+      "f16": {
+        "pp": {
+          "n_prompt": 32,
+          "n_gen": 0,
+          "n_threads": 12,
+          "samples_tok_s": [
+            858.53,
+            767.93,
+            556.71
+          ],
+          "samples_ns": [
+            37273100,
+            41670500,
+            57480600
+          ],
+          "median_tok_s": 767.93,
+          "mean_tok_s": 727.72,
+          "stddev_tok_s": 154.87,
+          "model_size_bytes": 269100288,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        },
+        "tg": {
+          "n_prompt": 0,
+          "n_gen": 32,
+          "n_threads": 12,
+          "samples_tok_s": [
+            69.32,
+            80.85,
+            95.42
+          ],
+          "samples_ns": [
+            461596500,
+            395810100,
+            335366000
+          ],
+          "median_tok_s": 80.85,
+          "mean_tok_s": 81.86,
+          "stddev_tok_s": 13.08,
+          "model_size_bytes": 269100288,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        }
+      }
+    },
+    "first_pass": {
+      "q8_0": {
+        "pp": {
+          "n_prompt": 32,
+          "n_gen": 0,
+          "n_threads": 12,
+          "samples_tok_s": [
+            598.16,
+            951.85,
+            944.16
+          ],
+          "samples_ns": [
+            53497200,
+            33618700,
+            33892700
+          ],
+          "median_tok_s": 944.16,
+          "mean_tok_s": 831.39,
+          "stddev_tok_s": 202.02,
+          "model_size_bytes": 143025408,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        },
+        "tg": {
+          "n_prompt": 0,
+          "n_gen": 32,
+          "n_threads": 12,
+          "samples_tok_s": [
+            135.97,
+            131.79,
+            136.34
+          ],
+          "samples_ns": [
+            235349100,
+            242802000,
+            234709600
+          ],
+          "median_tok_s": 135.97,
+          "mean_tok_s": 134.7,
+          "stddev_tok_s": 2.52,
+          "model_size_bytes": 143025408,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        }
+      },
+      "f16": {
+        "pp": {
+          "n_prompt": 32,
+          "n_gen": 0,
+          "n_threads": 12,
+          "samples_tok_s": [
+            624.62,
+            578.77,
+            662.63
+          ],
+          "samples_ns": [
+            51231000,
+            55289300,
+            48292200
+          ],
+          "median_tok_s": 624.62,
+          "mean_tok_s": 622.01,
+          "stddev_tok_s": 41.99,
+          "model_size_bytes": 269100288,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        },
+        "tg": {
+          "n_prompt": 0,
+          "n_gen": 32,
+          "n_threads": 12,
+          "samples_tok_s": [
+            50.31,
+            56.4,
+            55.22
+          ],
+          "samples_ns": [
+            636084600,
+            567361400,
+            579540500
+          ],
+          "median_tok_s": 55.22,
+          "mean_tok_s": 53.98,
+          "stddev_tok_s": 3.23,
+          "model_size_bytes": 269100288,
+          "build_number": 12774,
+          "build_commit": "171527522",
+          "cpu_info": "Intel(R) Core(TM) 7 150U",
+          "backends": "CPU"
+        }
+      }
+    },
+    "drift_note": "identical llama-bench config produced tg32 medians of 134.7 (first pass) vs 100.7 tok/s (quiet window) for Q8_0, and 54.0 vs 80.8 for f16, while in-process repeat spread was small. The drift is inter-process (hybrid P/E scheduling and 15W power management), not run-to-run measurement noise inside one llama-bench invocation."
+  },
+  "sensitivity": {
+    "llama_cpp_thread_sweep_q8_0": {
+      "t2": {
+        "threads": 2,
+        "pp32": {
+          "samples_tok_s": [
+            513.43,
+            541.25,
+            534.45
+          ],
+          "median_tok_s": 534.45
+        },
+        "tg32": {
+          "samples_tok_s": [
+            123.54,
+            127.15,
+            131.14
+          ],
+          "median_tok_s": 127.15
+        }
+      },
+      "t4": {
+        "threads": 4,
+        "pp32": {
+          "samples_tok_s": [
+            477.22,
+            477.4,
+            489.75
+          ],
+          "median_tok_s": 477.4
+        },
+        "tg32": {
+          "samples_tok_s": [
+            136.23,
+            129.95,
+            130.95
+          ],
+          "median_tok_s": 130.95
+        }
+      },
+      "t6": {
+        "threads": 6,
+        "pp32": {
+          "samples_tok_s": [
+            638.24,
+            628.88,
+            629.91
+          ],
+          "median_tok_s": 629.91
+        },
+        "tg32": {
+          "samples_tok_s": [
+            143.13,
+            143.09,
+            140.86
+          ],
+          "median_tok_s": 143.09
+        }
+      },
+      "t12": {
+        "threads": 12,
+        "pp32": {
+          "samples_tok_s": [
+            706.37,
+            645.92,
+            641.38
+          ],
+          "median_tok_s": 645.92
+        },
+        "tg32": {
+          "samples_tok_s": [
+            96.29,
+            96.06,
+            96.56
+          ],
+          "median_tok_s": 96.29
+        }
+      }
+    },
+    "llama_cpp_thread_sweep_note": "same llama-bench config, -p 32 -n 32 -r 3, varying -t. Decode peaks near 6 threads (143.1 tok/s) and is worst at 12 (96.3 tok/s): llama.cpp's own optimum on this hybrid chip is ~6 threads, so the specified -t 12 slightly handicaps llama.cpp, not nanoinfer.",
+    "nanoinfer_forced_blas_threads_12": {
+      "tokens_generated": 32,
+      "wall_seconds": 2.56,
+      "printed_end_to_end_tok_s": 12.5,
+      "ttft_ms": 1159,
+      "derived_decode_tok_s": 22.13
+    },
+    "nanoinfer_thread_note": "forcing 12 OpenBLAS threads at HEAD makes nanoinfer 2.5x slower end-to-end (printed 12.5 vs 31.3 tok/s; 1.5x on the derived decode-only rate) and 11.7x worse to first token (1159 vs 99 ms), reproducing bench/diagnostics/blas_policy.py's documented pathology; the 2-thread default is nanoinfer's best config on this box."
+  },
+  "texts": {
+    "prompt": "Once upon a time, there was a curious little robot who wanted to learn how to paint",
+    "llama_cpp_q8_0_run1": ". The robot was very good at painting, but it had a problem - it could only paint in a specific color. The color was blue, but the robot",
+    "llama_cpp_f16_run1": ". The robot was very good at painting, but it had a problem - it could only paint in a specific color. The color was blue, but the robot",
+    "nanoinfer_head_run1": ". The robot was very good at painting, but it had a problem - it could only paint in a specific color. The color was blue, but the robot",
+    "q8_0_equals_nanoinfer": true,
+    "f16_equals_q8_0": true
+  },
+  "caveats": [
+    "PRECISION: the nanoinfer checkpoint is BF16 on disk (not fp32), upcast to fp32 for compute; llama.cpp Q8_0 is block-quantized int8. These are comparable in precision class (~8-bit) but not identical numerics, and llama.cpp's Q8_0 kernels also dequantize. The f16 GGUF row is the closest precision match to nanoinfer and is reported for that reason.",
+    "THREADS: llama.cpp ran at 12 threads as specified; nanoinfer ran at its tuned default of 2 BLAS threads (forcing 12 is 2.7x slower for it). Each engine is at its own best configuration, not at an identical thread count.",
+    "TTFT DEFINITIONS: llama.cpp 'prompt eval time' is prefill only; nanoinfer's printed TTFT includes prefill plus the first sampled token plus scheduler overhead. Both are time-to-first-token in practice, but they are not byte-identical definitions.",
+    "NANOINFER TIMER: the CLI's printed wall time is taken after engine.stop(), so it includes shutdown overhead (small, ~ms); this slightly deflates the printed tok/s and the derived decode rate.",
+    "PROMPT: 18 tokens, not 32. llama-bench's pp/tg numbers use its own synthetic 32-token prompt and are therefore architecture-level cross-checks, not the same-work comparison.",
+    "VARIANCE: absolute tok/s on this hybrid 15W laptop varies 25-50% between process launches (llama.cpp tg32 observed 88-143 tok/s for identical work). The interleaved per-round ratio is the robust statistic; absolute medians carry a wide error bar.",
+    "WARMUP: llama-completion runs llama.cpp's built-in warmup by default; nanoinfer's CLI has no warmup. Repeat medians cover most of the difference but not all."
+  ],
+  "not_verified": [
+    "nanoinfer model-load time and process start-to-ready time (only generation timings were captured)",
+    "llama.cpp llama-server throughput / continuous batching (only single-request CLI paths were measured)",
+    "any GPU-accelerated baseline (no discrete GPU was used; CPU-only comparison)",
+    "non-greedy sampling parity or longer-context behaviour",
+    "whether the WIP working-tree changes would change the published-headline numbers if merged (the paired cross-check suggests they do not for a 18-token prompt, but that was not the subject of this artifact)"
+  ],
+  "confidence": {
+    "overall_fairness": "medium",
+    "why": "same machine, same day, same prompt, same 32 greedy tokens, interleaved A/B rounds, identical output tokens, and a verified quiet window. Deductions: format mismatch (bf16-stored fp32 vs Q8_0/f16), per-engine thread tuning rather than identical thread counts, 25-50% inter-process drift on this hybrid CPU, and TTFT definitions that differ slightly.",
+    "robust_claim": "llama.cpp Q8_0 is ~3.4x faster than published-HEAD nanoinfer on decode and ~3.1x faster to first token for this workload; against the precision-matched f16 GGUF the decode gap is ~2.3x. nanoinfer never wins a throughput metric here; its case rests on portability, determinism and readability."
+  }
+}
