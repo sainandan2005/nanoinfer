@@ -3,7 +3,7 @@ PY ?= python
 MODEL ?= smollm2-135m
 MODEL_DIR ?= models/$(MODEL)
 
-.PHONY: help install install-dev download serve generate test lint format bench plots info parity policy quantize clean
+.PHONY: help install install-dev download serve generate test test-real lint format bench plots info parity policy quantize clean
 
 help:
 	@echo "install      install runtime dependencies (editable)"
@@ -11,7 +11,8 @@ help:
 	@echo "download     fetch the default checkpoint into $(MODEL_DIR)"
 	@echo "serve        run the OpenAI-compatible server on :8000"
 	@echo "generate     one-shot generation (PROMPT='...')"
-	@echo "test         run the test suite"
+	@echo "test         run the offline test suite"
+	@echo "test-real    run the real-checkpoint test (needs models/$(MODEL))"
 	@echo "lint         ruff check"
 	@echo "format       ruff format + check --fix"
 	@echo "bench        full benchmark sweep -> bench/results + bench/plots"
@@ -39,6 +40,9 @@ generate:
 
 test:
 	$(PY) -m pytest -q
+
+test-real:
+	NANOINFER_MODEL_DIR=$(MODEL_DIR) $(PY) -m pytest -q -m real_model
 
 lint:
 	$(PY) -m ruff check .

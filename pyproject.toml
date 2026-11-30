@@ -50,6 +50,7 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "slow: tests that need a real downloaded model (skipped without NANOINFER_MODEL_DIR)",
     "integration: end-to-end server tests",
+    "real_model: loads a downloaded checkpoint end to end (skipped when it is absent)",
 ]
 
 [tool.ruff]

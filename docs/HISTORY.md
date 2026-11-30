@@ -127,6 +127,10 @@ listed as open were closed, each with its own committed artifact:
   wait-time-based shedding (`max_queue_wait_s`) on top of the depth bound, an
   opt-in per-client token bucket, and Prometheus alert rules
   (`deploy/prometheus/nanoinfer-alerts.yml`). All regression-tested.
+* **Real-model CI.** A marked test loads SmolLM2-135M, round-trips the tokenizer
+  and generates 8 greedy tokens; the new CI job caches the ~270 MB checkpoint and
+  runs it on every push (~2 s of test after the download/cache). The offline suite
+  still skips it cleanly when no checkpoint is present.
 
 ## 6. What is still open
 
@@ -136,8 +140,6 @@ Stated so that this document does not become another claim to audit:
   W8A16 decode kernel is the next GPU story; it needs hardware this project does
   not run on today. The int8 reference exists to give that kernel a correctness
   and accuracy baseline.
-* **No real-checkpoint test in CI.** The suite uses a randomly initialised tiny
-  model; real-model generation is a manual verification.
 * **The external baseline does not cover mixed-length continuous batching** or
   models larger than 135M; it is one model on one hybrid laptop CPU, and each
   engine runs at its own tuned settings.
@@ -152,7 +154,8 @@ Stated so that this document does not become another claim to audit:
 ## 7. How to verify any claim here
 
 ```bash
-pytest -q                        # the offline suite
+pytest -q                        # the offline suite (real-model test skips)
+NANOINFER_MODEL_DIR=models/smollm2-135m pytest -q -m real_model   # end to end
 ruff check .                     # clean
 python bench/run_sweep.py --model-dir models/smollm2-135m --repeat 3
 python bench/diagnostics/profile.py --model-dir models/smollm2-135m

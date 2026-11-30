@@ -11,7 +11,7 @@ Byte-level BPE → transformer forward pass → paged KV cache → continuous ba
 [![CI](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml/badge.svg)](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![NumPy only](https://img.shields.io/badge/engine-NumPy-013243?logo=numpy&logoColor=white)](https://numpy.org/)
-[![Tests](https://img.shields.io/badge/tests-281-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-284-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
 [Architecture](docs/architecture.md) · [Design decisions](docs/design-decisions.md) · [Performance](docs/performance.md) · [Benchmarks](bench/results) · [History](docs/HISTORY.md)
@@ -25,8 +25,8 @@ Byte-level BPE → transformer forward pass → paged KV cache → continuous ba
 > threads, SmolLM2-135M runs at **36 tok/s single-stream**, **119 tok/s at 16
 > concurrent**, **2.6x** from continuous batching and **19x** lower TTFT from
 > prefix caching. Every number regenerates from committed CSVs in
-> [bench/results](bench/results), and 281 offline tests pin the numerical
-> invariants. It is **not** a production server: a mature CPU engine (llama.cpp) is
+> [bench/results](bench/results), and 284 tests pin the numerical invariants
+> (283 offline, plus one real-checkpoint test that CI runs from a cached download). It is **not** a production server: a mature CPU engine (llama.cpp) is
 > 2.3–3.9x faster here depending on precision and concurrency, there is no GPU
 > path, and quantization is a measured reference rather than a runtime — see [Limits, stated plainly](#limits-stated-plainly).
 
@@ -129,6 +129,7 @@ runs the whole thing on a free Colab CPU runtime.
 | **Overload** | depth + estimated-wait admission bounds (429), retryable 503 for post-admission capacity failures, opt-in per-client rate limiting, rejection metrics, open-loop load test, postmortem, Prometheus alert rules |
 | **Quantization** | per-output-channel int8 weight-only reference with measured accuracy and an honest "no CPU speedup" result (ADR-16) |
 | **Baselines** | paired external llama.cpp comparison — 2.3–3.4x single-stream, 2.6–3.9x over HTTP, cold TTFT 2.0–2.6x — committed with raw JSON ([bench/external](bench/external)) |
+| **CI** | lint, offline tests on Ubuntu/Windows (py3.10/3.12), tokenizer parity, wheel build, and a cached real-checkpoint generation test |
 | **Ops** | `nanoinfer info` (sizes the KV cache for your machine), `download`, `generate`, `serve`, diagnostics, benchmarks |
 
 ## Architecture in one picture
@@ -192,12 +193,14 @@ Three results worth reading the analysis for:
 
 ## Tests
 
-**281 tests**, all offline: a tiny randomly initialised model exercises every code
-path, and the checkpoint tests build their own synthetic safetensors files. No
-weights download required to run the suite.
+**284 tests**: 283 run fully offline against a tiny randomly initialised model
+(and synthetic safetensors files), and one loads the real SmolLM2 checkpoint end
+to end. That real-model test skips cleanly without a download; CI caches the
+~270 MB checkpoint and runs it, so the loader/tokenizer/generation path is proven
+on every push, not just on the author's machine.
 
 ```bash
-pytest -q     # 281 passed
+pytest -q     # 283 offline + 1 real-model test (skipped without models/)
 ruff check .  # clean
 ```
 
@@ -349,7 +352,7 @@ nanoinfer/
 ├── notebooks/              # Colab CPU demo (free tier, no GPU)
 ├── docs/                   # architecture, ADRs, performance, postmortem, history
 ├── deploy/                 # Prometheus alert rules for the serving metrics
-└── tests/                  # 281 tests
+└── tests/                  # 284 tests (one real-checkpoint)
 ```
 
 ## License

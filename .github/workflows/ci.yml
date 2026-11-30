@@ -67,6 +67,36 @@ jobs:
             --tokenizer-json models/qwen2.5-0.5b/tokenizer.json \
             --max-mismatches 4
 
+  real-model:
+    # Proves the real loader/tokenizer/generation path end to end on an actual
+    # checkpoint. The ~270 MB download is cached, so only a cold cache pays for
+    # it; every other test job stays offline.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Cache checkpoint
+        id: cache-model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: ${{ runner.os }}-smollm2-135m-v1
+      - name: Download checkpoint
+        if: steps.cache-model.outputs.cache-hit != 'true'
+        run: python -m nanoinfer.cli download smollm2-135m --out models
+      - name: Real-model tests
+        env:
+          NANOINFER_MODEL_DIR: models/smollm2-135m
+        run: pytest -q -m real_model
+
   test:
     name: tests (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
