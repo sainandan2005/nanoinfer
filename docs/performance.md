@@ -403,8 +403,33 @@ both paths run the identical BLAS GEMM, and CPU decode neither speeds up nor sav
 memory. Weight-only quantization earns its keep only when the dequantization
 happens *inside* the matmul kernel (a GPU W8A16/INT8 kernel). This reference gives
 that future kernel two things it needs: a correctness baseline and a measured
-accuracy budget (0.23% CE) to stay within. Absolute tok/s in the CSV drifted with
-the box; the fp32-vs-int8 ratio is the stable number.
+accuracy budget (0.23% CE) to stay within.
+
+Absolute tok/s in the CSV drifted with the box; the fp32-vs-int8 ratio is the
+stable number.
+
+**The GPU attempt was run and lost.** [`notebooks/w8a16_triton_t4.ipynb`](../notebooks/w8a16_triton_t4.ipynb)
+was executed on a free Colab Tesla T4 (torch 2.14.1+cu130, Triton 3.8.0). The
+naive W8A16 kernel is correct — 12/12 checks against `torch.matmul(x, (q*scale).t())`,
+worst error 2.3e-5 = 1.4e-6 of the output peak — and the weights are 3.97x smaller,
+but it is **1.7–9x slower than cuBLAS fp32**: 0.11–0.60x speedup, reaching
+4.5–20.7 GB/s where fp32 reaches 63–248 GB/s. On the only DRAM-bound shape
+(576→49152 `lm_head`), fp32 already hits 247.8 GB/s (close to the T4's ~320 GB/s
+peak) while the kernel reaches 20.7 GB/s, so the byte saving is lost to kernel
+inefficiency: rows 1–8 are padded to a 16-row MMA tile, the narrow shapes are
+~0.02 ms and launch-dominated, and Turing has no TF32 or mixed int8×fp32
+tensor-core path. No W8A16 speedup is claimed; the next step is kernel engineering
+(GEMV-style vectorised loads, W8A8 for INT8 tensor cores, or CUTLASS), not a
+scheduler change. Full table, caveats and next steps:
+[`bench/external/w8a16_triton_result.md`](../bench/external/w8a16_triton_result.md),
+raw JSON [`w8a16_triton.json`](../bench/external/w8a16_triton.json). A second
+iteration tried wider/coalesced W8A16 tiles (still 0.10–0.60x, ~20.5 GB/s — the
+gap is the kernel formulation, not tile sizes) and a W8A8 kernel for Turing's INT8
+tensor cores, which **failed to compile** under Triton 3.8 on sm_75
+(`PassManager::run failed`), so W8A8 has no result to report. The one remaining
+hardware path is fp16 tensor cores (int8 weights dequantized to fp16 in-kernel);
+it is proposed, not measured. See
+[`bench/external/w8a16_v2_triton_result.md`](../bench/external/w8a16_v2_triton_result.md)..
 
 ## External baseline: llama.cpp on the same box
 
@@ -492,8 +517,10 @@ Stated plainly, because a reviewer will find out anyway:
 * **No SIMD kernels.** Everything goes through NumPy/OpenBLAS. A hand-written AVX2
   GEMV for the decode path would plausibly double throughput. This is the main
   reason llama.cpp is 2.3–3.4x faster (with quantization + SIMD together).
-* **No GPU path.** Designed for it (see *What changes on a GPU* in
-  [architecture.md](architecture.md)) but not implemented.
+* **No GPU path, and the GPU kernel attempt is a negative result.** A W8A16
+  Triton kernel was run on a T4: correctness passed, weights are 3.97x smaller, but
+  it is 1.7–9x slower than cuBLAS fp32. No GPU speed claim is made; see the
+  quantization section and `bench/external/w8a16_triton_result.md`.
 * **Overload handling is in-process.** Admission sheds with 429 + a fixed
   `Retry-After` (depth and estimated-wait bounds), post-admission capacity
   failures return 503, and per-client rate limiting is opt-in, in-memory and

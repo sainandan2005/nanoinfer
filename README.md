@@ -127,7 +127,7 @@ runs the whole thing on a free Colab CPU runtime.
 | **Serving** | OpenAI-compatible `/v1/chat/completions` + `/v1/completions`, SSE streaming, cancellation, stop strings, Prometheus metrics |
 | **Threading** | per-phase BLAS thread policy: 2 threads for decode-sized matmuls, up to 8 for prefill (ADR-10) |
 | **Overload** | depth + estimated-wait admission bounds (429), retryable 503 for post-admission capacity failures, opt-in per-client rate limiting, rejection metrics, open-loop load test, postmortem, Prometheus alert rules |
-| **Quantization** | per-output-channel int8 weight-only reference with measured accuracy and an honest "no CPU speedup" result (ADR-16) |
+| **Quantization** | per-output-channel int8 weight-only reference with measured accuracy; a T4 W8A16 Triton kernel that is correctness-verified but **slower than cuBLAS fp32** (negative result, committed; ADR-16) |
 | **Baselines** | paired external llama.cpp comparison — 2.3–3.4x single-stream, 2.6–3.9x over HTTP, cold TTFT 2.0–2.6x — committed with raw JSON ([bench/external](bench/external)) |
 | **CI** | lint, offline tests on Ubuntu/Windows (py3.10/3.12), tokenizer parity, wheel build, and a cached real-checkpoint generation test |
 | **Ops** | `nanoinfer info` (sizes the KV cache for your machine), `download`, `generate`, `serve`, diagnostics, benchmarks |
@@ -285,8 +285,19 @@ general rather than one hardcoded checkpoint.
   1–8 concurrent clients and its cold prefill TTFT is 2.0–2.6x better, with
   byte-identical output. The gap is SIMD kernels + quantized matmuls, not the
   scheduler. The comparison is committed rather than omitted.
-* **CPU only.** The serving stack is device-independent, but no CUDA backend
-  exists yet. [Architecture §8](docs/architecture.md) describes what would change.
+* **CPU only; the GPU attempt did not produce a speedup.** The serving stack is
+  device-independent, but no CUDA backend exists. A W8A16 Triton kernel was run on a
+  Tesla T4: it is numerically correct (12/12 checks, 2.3e-5 worst error) and the
+  weights are 3.97x smaller, but the kernel is **0.11–0.60x the speed of cuBLAS
+  fp32** — it reaches 4.5–20.7 GB/s where fp32 reaches 63–248 GB/s. So the 4x byte
+  saving is currently lost to kernel inefficiency; no W8A16 speed claim is made.
+  A second iteration also failed: wider/coalesced W8A16 tiles stayed at
+  0.10–0.60x (~20.5 GB/s), and the W8A8 kernel intended to use Turing's INT8 tensor
+  cores does not compile under Triton 3.8 on sm_75. Next candidate is an
+  fp16-tensor-core kernel (int8 weights dequantized to fp16) — both failures are
+  documented with raw data and the exact compile error
+  ([v1](bench/external/w8a16_triton_result.md),
+  [v2](bench/external/w8a16_v2_triton_result.md)).
 * **Long-context decode is slow by construction.** The block-table gather and
   chunked softmax are O(context) per layer on CPU: ~232 ms/token at 8k context
   versus ~24 ms at short context. The memory story is good; the latency story is
@@ -311,16 +322,23 @@ general rather than one hardcoded checkpoint.
 
 ## Roadmap
 
-1. **GPU W8A16 / int8 kernel** (Triton first) behind the existing decode path: the
-   int8 reference already measures the accuracy budget a kernel must stay within.
-   This is the single biggest available speedup and the remaining llama.cpp gap.
+1. **Kernel engineering for the W8A16 path** (the first attempt is measured and
+   committed): the naive Triton kernel is correct but slower than cuBLAS fp32, so
+   the next step is a GEMV-style kernel for decode rows with vectorised int8 loads
+   and larger output tiles, or W8A8 activations to use Turing's INT8 tensor cores,
+   or a CUTLASS/fused-layer kernel. The int8 accuracy budget (3.98x smaller,
+   +0.23% CE) is already measured; the speed half is not
+   ([result](bench/external/w8a16_triton_result.md)). Both fixes were then tried:
+   wider/coalesced W8A16 tiles did not help (0.10–0.60x, ~20.5 GB/s) and the W8A8
+   INT8-tensor-core kernel does not compile on Triton 3.8/sm_75
+   ([v2 result](bench/external/w8a16_v2_triton_result.md)). The next candidate with a
+   real chance on a T4 is an fp16-tensor-core kernel: int8 weights dequantized to
+   fp16 in-kernel, fp16 activations, fp32 accumulate.
 2. **Torch/CUDA backend** behind the same scheduler, paged KV and API — then the
    same benchmarks with GPU numbers, and a nanoinfer-vs-PyTorch comparison.
-3. **Queue-age-based load shedding and per-client limits** on top of the bounded
-   admission queue (see the overload postmortem's follow-ups).
-4. **Speculative decoding** (draft model + rejection sampling), which the
+3. **Speculative decoding** (draft model + rejection sampling), which the
    batch/scheduler design already accommodates.
-6. **Multi-GPU / tensor parallel** scaffolding.
+4. **Multi-GPU / tensor parallel** scaffolding.
 
 ## Project layout
 
@@ -344,12 +362,12 @@ nanoinfer/
 │   ├── plot.py             # dependency-free SVG charts
 │   ├── diagnostics/        # profile, dispatch ablation, BLAS policy, FFN fusion, attention,
 │   │                       # sampler cost, quantization, tokenizer parity
-│   ├── external/           # committed llama.cpp CLI + HTTP comparisons, raw JSON
+│   ├── external/           # llama.cpp CLI/HTTP comparisons + the W8A16 T4 result, raw JSON
 │   ├── results/            # committed CSV + environment (SmolLM2-135M)
 │   ├── results-qwen/       # committed CSV (Qwen2.5-0.5B)
 │   └── plots/              # committed SVG
 ├── examples/               # chat CLI, HTTP load test, curl recipes
-├── notebooks/              # Colab CPU demo (free tier, no GPU)
+├── notebooks/              # Colab CPU demo + W8A16 T4 result + W8A16/W8A8 v2 experiment
 ├── docs/                   # architecture, ADRs, performance, postmortem, history
 ├── deploy/                 # Prometheus alert rules for the serving metrics
 └── tests/                  # 284 tests (one real-checkpoint)

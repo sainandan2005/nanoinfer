@@ -1,0 +1,226 @@
+{
+  "measurement": "w8a16_w8a8_triton_decode_gemm",
+  "schema": 2,
+  "generated_utc": "2026-12-01T09:10:26Z",
+  "model": {
+    "repo_id": "HuggingFaceTB/SmolLM2-135M-Instruct",
+    "quantization": "per-output-channel symmetric int8 weights; per-row symmetric int8 activations for W8A8",
+    "tensors": {
+      "layers.0.ffn.gate.weight": "model.layers.0.mlp.gate_proj.weight",
+      "layers.0.ffn.up.weight": "model.layers.0.mlp.up_proj.weight",
+      "lm_head.weight": "model.embed_tokens.weight"
+    },
+    "synthetic_weights": false
+  },
+  "environment": {
+    "timestamp_utc": "2026-12-01T09:10:26Z",
+    "python": "3.13.16",
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "numpy": "2.4.6",
+    "torch": "2.14.1+cu130",
+    "torch_cuda_build": "13.0",
+    "cudnn": "92800",
+    "triton": "3.8.0",
+    "nvidia_driver": "580.82.07",
+    "gpu_name": "Tesla T4",
+    "gpu_compute_capability": "7.5",
+    "gpu_total_memory_mib": 14913,
+    "gpu_sms": 40,
+    "cpu_count": 2,
+    "fp32_matmul_allow_tf32": false
+  },
+  "timing": {
+    "warmup_launches": 10,
+    "launches_per_trial": 20,
+    "trials": 7,
+    "statistic": "median of per-trial means",
+    "sync": "torch.cuda.synchronize() once per trial"
+  },
+  "experiments": {
+    "A_w8a16": {
+      "status": "ok",
+      "kernel": {
+        "block_m": 16,
+        "block_n": 128,
+        "block_k": 64,
+        "num_warps": 8,
+        "num_stages": 3,
+        "dot_input_precision": "ieee",
+        "accumulation": "fp32"
+      },
+      "correctness": {
+        "rtol": 0.0001,
+        "atol": 1e-06,
+        "checks": 15,
+        "max_abs_error": 2.288818359375e-05,
+        "all_passed": true
+      },
+      "rows": [
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 1,
+          "fp32_ms": 0.02024,
+          "w8a16_ms": 0.20553,
+          "speedup": 0.098,
+          "w8a16_weight_gbps": 4.3
+        },
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 2,
+          "fp32_ms": 0.04107,
+          "w8a16_ms": 0.20806,
+          "speedup": 0.197,
+          "w8a16_weight_gbps": 4.3
+        },
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 4,
+          "fp32_ms": 0.03624,
+          "w8a16_ms": 0.20846,
+          "speedup": 0.174,
+          "w8a16_weight_gbps": 4.3
+        },
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 8,
+          "fp32_ms": 0.05255,
+          "w8a16_ms": 0.20803,
+          "speedup": 0.253,
+          "w8a16_weight_gbps": 4.3
+        },
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 16,
+          "fp32_ms": 0.04565,
+          "w8a16_ms": 0.157,
+          "speedup": 0.291,
+          "w8a16_weight_gbps": 5.7
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 1,
+          "fp32_ms": 0.02806,
+          "w8a16_ms": 0.15662,
+          "speedup": 0.179,
+          "w8a16_weight_gbps": 5.7
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 2,
+          "fp32_ms": 0.02756,
+          "w8a16_ms": 0.1567,
+          "speedup": 0.176,
+          "w8a16_weight_gbps": 5.7
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 4,
+          "fp32_ms": 0.02779,
+          "w8a16_ms": 0.15647,
+          "speedup": 0.178,
+          "w8a16_weight_gbps": 5.7
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 8,
+          "fp32_ms": 0.04002,
+          "w8a16_ms": 0.15659,
+          "speedup": 0.256,
+          "w8a16_weight_gbps": 5.7
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "in_features": 576,
+          "out_features": 1536,
+          "rows": 16,
+          "fp32_ms": 0.04601,
+          "w8a16_ms": 0.15696,
+          "speedup": 0.293,
+          "w8a16_weight_gbps": 5.7
+        },
+        {
+          "tensor": "lm_head.weight",
+          "in_features": 576,
+          "out_features": 49152,
+          "rows": 1,
+          "fp32_ms": 0.45604,
+          "w8a16_ms": 1.6715,
+          "speedup": 0.273,
+          "w8a16_weight_gbps": 17.1
+        },
+        {
+          "tensor": "lm_head.weight",
+          "in_features": 576,
+          "out_features": 49152,
+          "rows": 2,
+          "fp32_ms": 0.46288,
+          "w8a16_ms": 1.38843,
+          "speedup": 0.333,
+          "w8a16_weight_gbps": 20.5
+        },
+        {
+          "tensor": "lm_head.weight",
+          "in_features": 576,
+          "out_features": 49152,
+          "rows": 4,
+          "fp32_ms": 0.79356,
+          "w8a16_ms": 1.39135,
+          "speedup": 0.57,
+          "w8a16_weight_gbps": 20.5
+        },
+        {
+          "tensor": "lm_head.weight",
+          "in_features": 576,
+          "out_features": 49152,
+          "rows": 8,
+          "fp32_ms": 0.8296,
+          "w8a16_ms": 1.38942,
+          "speedup": 0.597,
+          "w8a16_weight_gbps": 20.5
+        },
+        {
+          "tensor": "lm_head.weight",
+          "in_features": 576,
+          "out_features": 49152,
+          "rows": 16,
+          "fp32_ms": 0.65085,
+          "w8a16_ms": 1.39316,
+          "speedup": 0.467,
+          "w8a16_weight_gbps": 20.5
+        }
+      ]
+    },
+    "B_w8a8": {
+      "status": "error",
+      "rows": [],
+      "correctness": null,
+      "accuracy_vs_fp32": null,
+      "error": "RuntimeError: PassManager::run failed (Triton 3.8.0 compile of the int8 tl.dot kernel for sm_75). Full traceback is in the notebook output; the error occurs at kernel compile time, before any timing or correctness check."
+    }
+  },
+  "notes": [
+    "kernel-only timings; activation quantization for W8A8 is precomputed and excluded (it is O(rows*K))",
+    "row tiles pad to BLOCK_M=16; rows=1..8 leave lanes idle (same limitation as v1)",
+    "W8A16 has no int8 math path on Turing: dequant to fp32 then FMA; W8A8 was intended to use IMMA",
+    "not an engine benchmark: these are single linear-layer timings, not a decode step",
+    "RESULT: A (wider W8A16 tiles) did not improve on v1 and is still 0.10x-0.60x cuBLAS fp32; B did not compile on Triton 3.8 / sm_75"
+  ]
+}

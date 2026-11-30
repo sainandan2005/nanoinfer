@@ -437,9 +437,19 @@ kernel. Do **not** expose it as an engine mode.
   no win, as predicted: the dequantized weights are fp32, so both paths run the
   same BLAS GEMM. This is the number that justifies "a kernel is needed", not an
   assertion about one.
-* Gives a concrete interview answer and a pre-computed accuracy baseline for a
-  future Triton W8A16 kernel to match. Raw CSV in
-  `bench/results/quantization.csv`.
+* Gives a concrete interview answer and a pre-computed accuracy baseline, and the
+  GPU half was tested: a naive Triton W8A16 kernel on a Tesla T4 is *correct*
+  (12/12 checks, worst error 2.3e-5) and keeps the 3.97x smaller weights, but it
+  is **0.11–0.60x the speed of cuBLAS fp32** — 4.5–20.7 GB/s versus 63–248 GB/s.
+  The byte saving does not convert to time with a naive kernel: rows 1–8 are padded
+  to a 16-row MMA tile, and Turing has no TF32 or mixed int8×fp32 tensor-core path.
+  Result and analysis: `bench/external/w8a16_triton_result.md`. **No speed claim is
+  made.** A second iteration tried wider/coalesced tiles (no improvement; the gap is
+  the kernel formulation, not tile sizes) and W8A8 for Turing's INT8 tensor cores
+  (Triton 3.8 cannot compile the int8 `tl.dot` on sm_75, so there is no W8A8 result
+  either) — `bench/external/w8a16_v2_triton_result.md`. The remaining hardware path
+  is fp16 tensor cores (int8 weights dequantized to fp16 inside the kernel), which
+  is proposed rather than measured. Raw CPU CSV in `bench/results/quantization.csv`.
 * **Cost:** the module is not a production quantizer — no per-group scales, no
   activation quantization, no calibration, no outlier handling (LLM.int8-style).
   It is deliberately the simplest scheme that can be measured.

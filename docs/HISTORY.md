@@ -127,19 +127,52 @@ listed as open were closed, each with its own committed artifact:
   wait-time-based shedding (`max_queue_wait_s`) on top of the depth bound, an
   opt-in per-client token bucket, and Prometheus alert rules
   (`deploy/prometheus/nanoinfer-alerts.yml`). All regression-tested.
+* **GPU experiment scaffold.** A self-contained W8A16 Triton notebook for a free
+  T4 (kernel, correctness check against the int8 reference, benchmark) was
+  committed unexecuted; it was then run — see phase 6.
 * **Real-model CI.** A marked test loads SmolLM2-135M, round-trips the tokenizer
   and generates 8 greedy tokens; the new CI job caches the ~270 MB checkpoint and
   runs it on every push (~2 s of test after the download/cache). The offline suite
   still skips it cleanly when no checkpoint is present.
 
-## 6. What is still open
+## 6. GPU experiment: correct kernel, negative speed result
+
+The W8A16 Triton notebook was executed on a free Colab Tesla T4 (Python 3.13,
+torch 2.14.1+cu130, Triton 3.8.0) against the real SmolLM2 weights. The kernel is
+**numerically correct** — 12/12 checks versus `torch.matmul(x, (q*scale).t())`,
+worst absolute error 2.3e-5 (1.4e-6 of the output peak) — and the weights stay
+3.97x smaller. It is also **1.7–9x slower than cuBLAS fp32** (0.11–0.60x
+speedup), reaching 4.5–20.7 GB/s where the fp32 path reaches 63–248 GB/s. The only
+DRAM-bound shape (`lm_head`, 108 MiB fp32 vs 27.2 MiB int8) shows the mechanism:
+fp32 already runs at 247.8 GB/s (near the T4's ~320 GB/s peak) while the kernel
+reaches 20.7 GB/s, so the byte saving is lost to kernel inefficiency (16-row tile
+padding at decode batch sizes, launch-dominated tiny shapes, and no TF32 or mixed
+int8×fp32 tensor-core path on Turing).
+
+This is committed as a negative result rather than hidden:
+`bench/external/w8a16_triton.json` and `w8a16_triton_result.md`. The repo still
+makes **no W8A16 speed claim**; the open work is kernel engineering (GEMV-style
+vectorised loads, W8A8 + INT8 tensor cores, or CUTLASS), not scheduling.
+
+A second notebook, `notebooks/w8a16_triton_v2_t4.ipynb`, tried two of those in one
+run. Both failed to produce a speedup: the improved W8A16 kernel (wider tiles,
+coalescing hints, 8 warps) stayed at 0.10–0.60x (achieved bandwidth ~20.5 GB/s on
+`lm_head`, so the gap is the kernel formulation, not tile sizes), and the W8A8
+kernel that was meant to use Turing's INT8 tensor cores **failed to compile** on
+Triton 3.8/sm_75 (`PassManager::run failed`), so it has no correctness or timing
+data. Neither is a speed claim; the next candidate is an fp16-tensor-core kernel
+(int8 weights dequantized to fp16 in-kernel, fp16 activations, fp32 accumulate).
+Both results are committed: `bench/external/w8a16_v2_triton.json` and
+`w8a16_v2_triton_result.md`.
+
+## 7. What is still open
 
 Stated so that this document does not become another claim to audit:
 
-* **No GPU path, no GPU quantization kernel, no distributed serving.** A Triton
-  W8A16 decode kernel is the next GPU story; it needs hardware this project does
-  not run on today. The int8 reference exists to give that kernel a correctness
-  and accuracy baseline.
+* **The GPU kernel does not beat cuBLAS yet.** The W8A16 attempt is measured and
+  correct but 1.7–9x slower; making it faster is kernel engineering (vectorised
+  GEMV-style loads, W8A8 for INT8 tensor cores, or CUTLASS). There is still no
+  torch/CUDA backend and no distributed serving.
 * **The external baseline does not cover mixed-length continuous batching** or
   models larger than 135M; it is one model on one hybrid laptop CPU, and each
   engine runs at its own tuned settings.
@@ -151,7 +184,7 @@ Stated so that this document does not become another claim to audit:
   the committed ratios are the stable quantities.
 * **Commit history is compressed**, for the reason at the top of this file.
 
-## 7. How to verify any claim here
+## 8. How to verify any claim here
 
 ```bash
 pytest -q                        # the offline suite (real-model test skips)
