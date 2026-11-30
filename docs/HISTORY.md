@@ -119,6 +119,10 @@ listed as open were closed, each with its own committed artifact:
 * **Quantization reference (ADR-16).** Per-output-channel int8 measured on real
   weights: 3.98x smaller, +0.23% cross-entropy, and **no CPU speedup** — the
   honest result that motivates a GPU W8A16 kernel.
+* **Ops polish (ADR-15).** Retryable 503 for post-admission capacity failures,
+  wait-time-based shedding (`max_queue_wait_s`) on top of the depth bound, an
+  opt-in per-client token bucket, and Prometheus alert rules
+  (`deploy/prometheus/nanoinfer-alerts.yml`). All regression-tested.
 
 ## 6. What is still open
 
@@ -133,10 +137,10 @@ Stated so that this document does not become another claim to audit:
 * **The external baseline does not cover mixed-length continuous batching** or
   models larger than 135M; it is one model on one hybrid laptop CPU, and each
   engine runs at its own tuned settings.
-* **Overload shedding is admission-only.** A request that is admitted and then
-  cannot grow its KV cache still surfaces as a 4xx/stream error rather than a
-  retryable 503; queue-age-based shedding and per-client limits are follow-ups in
-  the postmortem.
+* **Overload handling is in-process and coarse.** Shedding uses depth and an
+  estimated-wait bound with a fixed `Retry-After`; per-client limiting is an opt-in
+  in-memory IP-keyed bucket with no identity/quota; the streaming path reports
+  post-admission failures as an error frame (its status is already sent).
 * **Absolute performance drifts 20–40% between sessions** on this 15 W hybrid CPU;
   the committed ratios are the stable quantities.
 * **Commit history is compressed**, for the reason at the top of this file.

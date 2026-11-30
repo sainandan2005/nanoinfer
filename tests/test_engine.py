@@ -10,6 +10,7 @@ import time
 import pytest
 from helpers import greedy_params, make_engine, tiny_config, tiny_engine_config
 
+from nanoinfer.cache.blocks import OutOfMemory
 from nanoinfer.serving.engine import EngineError, EngineOverloaded
 from nanoinfer.serving.request import ErrorEvent, FinishEvent, FinishReason, TokenEvent
 from nanoinfer.serving.sampler import SamplingParams
@@ -357,3 +358,42 @@ def test_scheduler_errors_are_counted_not_hidden():
         assert match is not None and float(match.group(1)) >= 1
     finally:
         engine.stop()
+
+
+def test_wait_time_shedding_rejects_before_the_depth_bound():
+    """A bounded queue is not enough: the client-facing statement is wait time."""
+    engine = make_engine(start=False)
+    engine.config.max_waiting_requests = 0  # depth bound disabled
+    engine.config.max_queue_wait_s = 1.0
+    engine.config.max_num_seqs = 8
+    engine._step_ewma = 0.1  # pretend each step takes 100 ms
+
+    rejected: EngineOverloaded | None = None
+    try:
+        for _ in range(200):
+            engine.add_request([1, 2, 3], greedy_params(max_tokens=1))
+    except EngineOverloaded as exc:
+        rejected = exc
+    assert rejected is not None
+    assert "max_queue_wait_s" in str(rejected)
+    stats = engine.stats()
+    assert stats["num_rejected"] == 1
+    assert stats["estimated_queue_wait_s"] >= 1.0
+    # The first estimate above the deadline fires well before 200 requests.
+    assert len(engine.scheduler.waiting) < 200
+
+
+def test_kv_growth_failure_is_typed_for_retry(monkeypatch):
+    """Post-admission capacity failure is a retryable server condition, not a 4xx."""
+    engine = make_engine(start=True)
+    try:
+        def boom(self, token_id):
+            raise OutOfMemory("KV pool exhausted")
+
+        monkeypatch.setattr("nanoinfer.serving.request.Request.record_token", boom)
+        with pytest.raises(EngineError) as info:
+            engine.generate_text_result([1, 2, 3], greedy_params(max_tokens=2))
+    finally:
+        engine.stop()
+    assert info.value.error_type == "server_overloaded"
+    assert "could not grow KV cache" in str(info.value)

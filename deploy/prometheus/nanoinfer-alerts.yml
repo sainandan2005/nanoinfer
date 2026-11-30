@@ -1,0 +1,87 @@
+# Prometheus alerting rules for nanoinfer.
+#
+# The server exposes these series from /metrics (see nanoinfer/metrics.py):
+#   nanoinfer_num_waiting, nanoinfer_num_running, nanoinfer_kv_cache_usage_ratio,
+#   nanoinfer_rejected_requests_total, nanoinfer_preemptions_total,
+#   nanoinfer_scheduler_errors_total, nanoinfer_ttft_seconds (histogram).
+#
+# These rules are deliberately about the *symptoms* an operator can act on:
+# shedding, queueing, KV saturation, preemption pressure, engine bugs and slow
+# first tokens. They are not tuned thresholds; start them as warnings and tighten
+# them per deployment. Load with `rule_files:` in prometheus.yml.
+groups:
+  - name: nanoinfer-serving
+    rules:
+      - alert: NanoinferLoadSheddingActive
+        # Any shedding means offered load exceeds capacity. 5m of it is not a spike.
+        expr: rate(nanoinfer_rejected_requests_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "nanoinfer is shedding requests"
+          description: >-
+            {{ $value | humanize }}/s requests are being rejected (queue full, wait
+            deadline or rate limit). Scale out, raise capacity, or shed harder
+            upstream. See docs/postmortem-overload.md.
+
+      - alert: NanoinferQueueBacklog
+        # A queue that never empties is the failure mode immediate shedding fixes;
+        # a queue that persists means capacity is genuinely below offered load.
+        expr: nanoinfer_num_waiting > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "nanoinfer admission queue has not drained for 5 minutes"
+          description: "{{ $value }} request(s) waiting; recent TTFT will be inflated."
+
+      - alert: NanoinferKvCacheSaturated
+        expr: nanoinfer_kv_cache_usage_ratio > 0.95
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "KV cache is >95% full"
+          description: >-
+            Normal under steady batching only if preemptions stay low. Check
+            nanoinfer_preemptions_total: rising preemptions mean work is being lost
+            and recomputed (raise --num-kv-blocks or reduce max-num-seqs).
+
+      - alert: NanoinferPreemptionsRising
+        expr: rate(nanoinfer_preemptions_total[5m]) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "sequences are being preempted continuously"
+          description: >-
+            Recompute-based preemption is correct but expensive; persistent
+            preemption means the pool is undersized for the offered workload.
+
+      - alert: NanoinferSchedulerErrors
+        # This counter should always be zero; any increase is an engine bug and the
+        # /healthz status flips to "degraded" at the same time.
+        expr: increase(nanoinfer_scheduler_errors_total[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "nanoinfer step loop raised an exception"
+          description: >-
+            Check /stats scheduler_last_error and the server logs. Requests may be
+            stalling even though the process is alive.
+
+      - alert: NanoinferTtftSlow
+        expr: >-
+          histogram_quantile(
+            0.95,
+            sum(rate(nanoinfer_ttft_seconds_bucket[5m])) by (le)
+          ) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 time-to-first-token above 5s"
+          description: >-
+            Usually queueing or prefill pressure. Correlate with
+            nanoinfer_num_waiting and nanoinfer_kv_cache_usage_ratio before scaling.

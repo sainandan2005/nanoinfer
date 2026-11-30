@@ -21,6 +21,7 @@ lets ``bench/`` drive it directly at full speed, with no server in the way.
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import threading
 import time
@@ -49,7 +50,16 @@ _DEFAULT_ENGINE_CONFIG = EngineConfig()
 
 
 class EngineError(RuntimeError):
-    """Raised by the synchronous helper API when a request fails."""
+    """Raised by the synchronous helper API when a request fails.
+
+    ``error_type`` mirrors ``ErrorEvent.error_type`` so the API can map failures
+    onto the right status code: client errors are 400, server-capacity failures are
+    retryable 503, and anything else is 500.
+    """
+
+    def __init__(self, message: str, *, error_type: str = "server_error") -> None:
+        super().__init__(message)
+        self.error_type = error_type
 
 
 class EngineOverloaded(EngineError):
@@ -114,6 +124,10 @@ class Engine:
         self._reported_cache_tokens = 0
         self._num_steps = 0
         self._num_forward_tokens = 0
+        # Exponential moving average of forward-pass time, used to estimate how long
+        # a queued request would wait. None until the first step has been measured.
+        self._step_ewma: float | None = None
+        self._step_ewma_alpha = 0.2
         # Exceptions swallowed by the loop below are counted rather than hidden:
         # a spinning engine with no health signal is worse than a loud failure.
         self._scheduler_errors = 0
@@ -239,6 +253,31 @@ class Engine:
             self._blas_limiter = None
         self._active_blas_threads = None
 
+    # -- queue wait estimation ------------------------------------------------
+    def estimated_queue_wait_s(self) -> float | None:
+        """Rough wait estimate for a newly queued request, from recent step time.
+
+        A queue of ``waiting`` requests needs at least ``ceil(waiting /
+        max_num_seqs)`` steps to be admitted; multiplying by the recent step time
+        gives a coarse lower bound. The request's own prefill/decode time is not
+        included, so this is an early-warning signal used for shedding, not a
+        promise. Returns ``None`` until the engine has measured a step.
+        """
+        if self._step_ewma is None:
+            return None
+        waiting = len(self.scheduler.waiting)
+        if waiting == 0:
+            return 0.0
+        slots = max(1, int(self.config.max_num_seqs))
+        return math.ceil(waiting / slots) * self._step_ewma
+
+    def _record_step_time(self, seconds: float) -> None:
+        alpha = self._step_ewma_alpha
+        if self._step_ewma is None:
+            self._step_ewma = seconds
+        else:
+            self._step_ewma = (1.0 - alpha) * self._step_ewma + alpha * seconds
+
     def configure_blas_threads(
         self,
         *,
@@ -293,6 +332,22 @@ class Engine:
                     f"{self.config.overload_retry_after_s:g}s",
                     retry_after=self.config.overload_retry_after_s,
                 )
+            deadline = self.config.max_queue_wait_s
+            if deadline > 0:
+                # A depth bound is machine- and model-dependent; the deadline is
+                # the client-facing statement ("you would wait longer than this"),
+                # estimated from the engine's own recent step time.
+                estimate = self.estimated_queue_wait_s()
+                if estimate is not None and estimate > deadline:
+                    self._num_rejected += 1
+                    self.metrics.record_rejection("queue_wait")
+                    raise EngineOverloaded(
+                        f"server at capacity: estimated queue wait {estimate:.1f}s "
+                        f"exceeds max_queue_wait_s={deadline:g}s "
+                        f"({waiting} waiting); retry after "
+                        f"{self.config.overload_retry_after_s:g}s",
+                        retry_after=self.config.overload_retry_after_s,
+                    )
             self._requests[request.request_id] = request
             self._rngs[request.request_id] = self.sampler.make_rng(params)
             self.scheduler.add(request)
@@ -345,6 +400,7 @@ class Engine:
         forward_seconds = time.perf_counter() - started
         self._num_steps += 1
         self._num_forward_tokens += scheduled.batch.num_new_tokens
+        self._record_step_time(forward_seconds)
         self.metrics.record_forward(forward_seconds, scheduled.batch.num_new_tokens)
 
         with self._lock:
@@ -379,7 +435,12 @@ class Engine:
             self.scheduler.running.remove(request)
             self._rngs.pop(request.request_id, None)
             self._last_itl.pop(request.request_id, None)
-            request.fail(f"could not grow KV cache for generated token: {exc}")
+            # Post-admission capacity failure: the client should retry later, not
+            # treat this as a bad request. The API maps this to 503 + Retry-After.
+            request.fail(
+                f"could not grow KV cache for generated token: {exc}",
+                "server_overloaded",
+            )
             return
 
         now = time.perf_counter()
@@ -487,7 +548,7 @@ class Engine:
             elif isinstance(event, FinishEvent):
                 return
             elif isinstance(event, ErrorEvent):
-                raise EngineError(event.message)
+                raise EngineError(event.message, error_type=event.error_type)
 
     def generate_text_result(
         self, prompt_token_ids: list[int], sampling_params: SamplingParams | None = None
@@ -500,7 +561,7 @@ class Engine:
             if isinstance(event, FinishEvent):
                 return list(event.output_token_ids), FinishReason(event.finish_reason), event.time_to_first_token
             if isinstance(event, ErrorEvent):
-                raise EngineError(event.message)
+                raise EngineError(event.message, error_type=event.error_type)
 
     # -- diagnostics ----------------------------------------------------------
     def stats(self) -> dict[str, object]:
@@ -523,6 +584,9 @@ class Engine:
             "blas_prefill_min_tokens": self.config.blas_prefill_min_tokens,
             "blas_thread_switches": self._blas_thread_switches,
             "max_waiting_requests": self.config.max_waiting_requests,
+            "max_queue_wait_s": self.config.max_queue_wait_s,
+            "estimated_queue_wait_s": self.estimated_queue_wait_s(),
+            "step_ewma_ms": None if self._step_ewma is None else round(1000 * self._step_ewma, 2),
             "num_rejected": self._num_rejected,
             "max_model_len": self.config.max_model_len,
             **scheduler_stats,

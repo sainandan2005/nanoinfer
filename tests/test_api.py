@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from helpers import FakeTokenizer, make_engine, tiny_config, tiny_engine_config
 
 from nanoinfer.api.app import _cut_at_stop, create_app
-from nanoinfer.serving.engine import EngineOverloaded
+from nanoinfer.serving.engine import EngineError, EngineOverloaded
 
 
 @pytest.fixture()
@@ -241,4 +241,49 @@ def test_queue_full_returns_429_with_retry_after(monkeypatch):
         assert completion.status_code == 429
         assert completion.json()["error"]["type"] == "server_overloaded"
         # The rest of the contract still works under normal (non-overloaded) use.
+        assert client.get("/healthz").status_code == 200
+
+
+def test_post_admission_capacity_failure_returns_503(monkeypatch):
+    """A request admitted and then out of KV memory is retryable, not a 500/400."""
+    engine = make_engine(
+        config=tiny_config(), engine_config=tiny_engine_config(num_kv_blocks=64), seed=4
+    )
+    tokenizer = FakeTokenizer()
+    engine.tokenizer = tokenizer  # type: ignore[attr-defined]
+    app = create_app(engine, tokenizer, model_name="tiny-random")
+
+    def exhausted(*args, **kwargs):
+        raise EngineError("could not grow KV cache mid-generation", error_type="server_overloaded")
+
+    monkeypatch.setattr(engine, "generate_text_result", exhausted)
+    with TestClient(app) as client:
+        for path, payload in (
+            ("/v1/chat/completions", chat_payload(stream=False)),
+            ("/v1/completions", {"model": "tiny-random", "prompt": "hi", "max_tokens": 2}),
+        ):
+            response = client.post(path, json=payload)
+            assert response.status_code == 503, path
+            assert response.headers["Retry-After"] == "1"
+            assert response.json()["error"]["type"] == "server_overloaded"
+
+
+def test_rate_limit_returns_429_after_burst():
+    """Per-client token bucket: the burst passes, the next request backs off."""
+    engine = make_engine(
+        config=tiny_config(), engine_config=tiny_engine_config(num_kv_blocks=64), seed=4
+    )
+    tokenizer = FakeTokenizer()
+    engine.tokenizer = tokenizer  # type: ignore[attr-defined]
+    app = create_app(
+        engine, tokenizer, model_name="tiny-random", rate_limit_rps=0.001, rate_limit_burst=1
+    )
+    with TestClient(app) as client:
+        first = client.post("/v1/chat/completions", json=chat_payload(max_tokens=1))
+        assert first.status_code == 200
+        second = client.post("/v1/chat/completions", json=chat_payload(max_tokens=1))
+        assert second.status_code == 429
+        assert second.headers["Retry-After"]
+        assert second.json()["error"]["type"] == "rate_limit_error"
+        # Non-generation endpoints are not rate limited.
         assert client.get("/healthz").status_code == 200

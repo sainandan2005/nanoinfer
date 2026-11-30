@@ -365,11 +365,24 @@ had already spent a timeout budget. Clients saw "slow", not "overloaded", so no
 backoff could trigger. A closed-loop benchmark cannot see this: fewer clients just
 means fewer requests.
 
-**Decision.** Bound the waiting queue (`max_waiting_requests`, default 64; `0`
-disables the bound) and reject at admission with `EngineOverloaded`, which the API
-maps to **429 + `Retry-After`**. Count rejections in
-`nanoinfer_rejected_requests_total` and report them in `/stats`. Measure with an
-open-loop, fixed-offered-rate load harness (`bench/loadtest_openloop.py`).
+**Decision.** Three layers, in order of when they can act:
+
+1. **Bound the waiting queue** (`max_waiting_requests`, default 64; `0` disables)
+   and reject at admission with `EngineOverloaded`, which the API maps to **429 +
+   `Retry-After`**.
+2. **Bound the estimated wait** (`max_queue_wait_s`, default 30 s; `0` disables):
+   when the engine's recent step time and queue depth imply a longer wait, reject
+   with 429. A depth bound is machine- and model-size-dependent; the wait is the
+   client-facing statement.
+3. **Make post-admission capacity failures retryable.** A request that is admitted
+   and then cannot grow its KV cache fails with `error_type="server_overloaded"`,
+   which the API maps to **503 + `Retry-After`** instead of a 400/500.
+
+An opt-in per-client token bucket (`--rate-limit-rps`, IP-keyed, in-memory)
+covers the abusive-client case. Rejections are counted by reason in
+`nanoinfer_rejected_requests_total`, exposed in `/stats`, and covered by
+`deploy/prometheus/nanoinfer-alerts.yml`. Measure with the open-loop,
+fixed-offered-rate harness (`bench/loadtest_openloop.py`).
 
 **Consequences.**
 * On a deliberately undersized server (8 KV blocks, 24-token outputs, 4 req/s
@@ -380,17 +393,22 @@ open-loop, fixed-offered-rate load harness (`bench/loadtest_openloop.py`).
   `docs/postmortem-overload.md`.
 * Accepted work gets a fairer share of the machine, and clients get a signal they
   can act on instead of a variable latency.
-* The queue bound is global, not per-client, and a fixed `Retry-After` is an
-  approximation — both are stated follow-ups in the postmortem.
+* The wait deadline fires before the depth bound when the engine is slow: with a
+  100 ms measured step and 8 slots, the estimate crosses 1 s at 81 queued requests
+  (regression test `test_wait_time_shedding_rejects_before_the_depth_bound`).
+* The queue bound is global; per-client limiting is opt-in and IP-keyed (no
+  identity or quota), in-memory per process, and a fixed `Retry-After` is still an
+  estimate rather than the actual queue wait. These are the remaining caveats.
 * **Cost:** a client that would have eventually been served now gets a 429. That
   is the point — but it is a behaviour change, so default config and CLI flag are
   documented.
 
 **Rejected.** Unbounded queueing (the status quo, and the bug). A 503-only
-response — 429 + Retry-After is the conventional overload signal and carries the
-backoff hint. Per-client token-bucket rate limiting: correct eventually, but it
-needs identity and quota policy this reference server does not have; the global
-queue bound closes the failure mode with far less machinery.
+response for admission — 429 + `Retry-After` is the conventional overload signal
+and carries the backoff hint (503 is used only for the post-admission capacity
+case, where the client already has a 200-class stream in flight). A *required*
+per-client quota system: the global bounds close the failure mode with far less
+machinery, so the token bucket is opt-in rather than the default.
 
 ---
 

@@ -11,7 +11,7 @@ Byte-level BPE → transformer forward pass → paged KV cache → continuous ba
 [![CI](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml/badge.svg)](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![NumPy only](https://img.shields.io/badge/engine-NumPy-013243?logo=numpy&logoColor=white)](https://numpy.org/)
-[![Tests](https://img.shields.io/badge/tests-277-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-281-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
 [Architecture](docs/architecture.md) · [Design decisions](docs/design-decisions.md) · [Performance](docs/performance.md) · [Benchmarks](bench/results) · [History](docs/HISTORY.md)
@@ -25,7 +25,7 @@ Byte-level BPE → transformer forward pass → paged KV cache → continuous ba
 > threads, SmolLM2-135M runs at **36 tok/s single-stream**, **119 tok/s at 16
 > concurrent**, **2.6x** from continuous batching and **19x** lower TTFT from
 > prefix caching. Every number regenerates from committed CSVs in
-> [bench/results](bench/results), and 277 offline tests pin the numerical
+> [bench/results](bench/results), and 281 offline tests pin the numerical
 > invariants. It is **not** a production server: a mature CPU engine (llama.cpp) is
 > 2.3–3.9x faster here depending on precision and concurrency, there is no GPU
 > path, and quantization is a measured reference rather than a runtime — see [Limits, stated plainly](#limits-stated-plainly).
@@ -126,7 +126,7 @@ runs the whole thing on a free Colab CPU runtime.
 | **Sampling** | greedy, temperature, top-k, top-p, min-p, repetition penalty, per-request seeded RNG; bounded-candidate truncation with an exactness fallback (5.3x faster top-p, ADR-12) |
 | **Serving** | OpenAI-compatible `/v1/chat/completions` + `/v1/completions`, SSE streaming, cancellation, stop strings, Prometheus metrics |
 | **Threading** | per-phase BLAS thread policy: 2 threads for decode-sized matmuls, up to 8 for prefill (ADR-10) |
-| **Overload** | bounded waiting queue with 429 + `Retry-After`, rejection counters, open-loop load test and a postmortem ([docs/postmortem-overload.md](docs/postmortem-overload.md)) |
+| **Overload** | depth + estimated-wait admission bounds (429), retryable 503 for post-admission capacity failures, opt-in per-client rate limiting, rejection metrics, open-loop load test, postmortem, Prometheus alert rules |
 | **Quantization** | per-output-channel int8 weight-only reference with measured accuracy and an honest "no CPU speedup" result (ADR-16) |
 | **Baselines** | paired external llama.cpp comparison — 2.3–3.4x single-stream, 2.6–3.9x over HTTP, cold TTFT 2.0–2.6x — committed with raw JSON ([bench/external](bench/external)) |
 | **Ops** | `nanoinfer info` (sizes the KV cache for your machine), `download`, `generate`, `serve`, diagnostics, benchmarks |
@@ -192,12 +192,12 @@ Three results worth reading the analysis for:
 
 ## Tests
 
-**277 tests**, all offline: a tiny randomly initialised model exercises every code
+**281 tests**, all offline: a tiny randomly initialised model exercises every code
 path, and the checkpoint tests build their own synthetic safetensors files. No
 weights download required to run the suite.
 
 ```bash
-pytest -q     # 277 passed
+pytest -q     # 281 passed
 ruff check .  # clean
 ```
 
@@ -286,10 +286,12 @@ general rather than one hardcoded checkpoint.
   chunked softmax are O(context) per layer on CPU: ~232 ms/token at 8k context
   versus ~24 ms at short context. The memory story is good; the latency story is
   measured and disclosed (docs/performance.md).
-* **Overload shedding is admission-only.** A full queue gets 429 + `Retry-After`; a
-  request admitted and then out of KV memory still surfaces as a 4xx/stream error
-  rather than a retryable 503. Queue-age shedding and per-client limits are
-  follow-ups.
+* **Overload handling is in-process.** Admission sheds with 429 + `Retry-After`
+  (depth and estimated-wait bounds), post-admission capacity failures are
+  retryable 503, and per-client rate limiting is a per-process, IP-keyed,
+  opt-in token bucket — not a gateway with identity/quota. `Retry-After` is a
+  fixed estimate, and the streaming path can only report a post-admission failure
+  as an error frame because its 200 response is already sent.
 * **Benchmarks are in-process by default.** The HTTP table in
   [performance.md](docs/performance.md) bounds the server overhead; the sweep
   itself has no HTTP, tokenizer, or detokenizer in the loop.
@@ -346,7 +348,8 @@ nanoinfer/
 ├── examples/               # chat CLI, HTTP load test, curl recipes
 ├── notebooks/              # Colab CPU demo (free tier, no GPU)
 ├── docs/                   # architecture, ADRs, performance, postmortem, history
-└── tests/                  # 277 tests
+├── deploy/                 # Prometheus alert rules for the serving metrics
+└── tests/                  # 281 tests
 ```
 
 ## License

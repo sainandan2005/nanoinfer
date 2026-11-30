@@ -239,6 +239,16 @@ class EngineConfig:
     overload_retry_after_s: float = 1.0
     """``Retry-After`` value returned with 429 responses when the queue is full."""
 
+    max_queue_wait_s: float = 30.0
+    """Estimated queue wait above which a new request is rejected with 429.
+
+    A depth bound is machine- and model-size dependent; this is the client-facing
+    statement instead: "you would wait longer than this". The estimate comes from
+    the engine's recent step time and the number of queued requests, so it is a
+    coarse signal. ``0`` disables the wait-based check (the depth bound still
+    applies).
+    """
+
     def __post_init__(self) -> None:
         if self.block_size <= 0:
             raise ValueError("block_size must be positive")
@@ -252,6 +262,8 @@ class EngineConfig:
             raise ValueError("max_waiting_requests must be >= 0 (0 disables the bound)")
         if self.overload_retry_after_s <= 0:
             raise ValueError("overload_retry_after_s must be positive")
+        if self.max_queue_wait_s < 0:
+            raise ValueError("max_queue_wait_s must be >= 0 (0 disables the check)")
 
 
 def tiny_llama_config(**overrides: Any) -> ModelConfig:

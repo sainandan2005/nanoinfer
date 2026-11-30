@@ -26,11 +26,13 @@ import asyncio
 import json
 import logging
 import os
+import threading
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi import Request as HttpRequest
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
@@ -173,6 +175,37 @@ def _chunk(
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+class _TokenBucket:
+    """In-memory per-client token bucket (per process, IP keyed).
+
+    This is a defensive guard for a reference server, not a replacement for a
+    gateway: it lives in one process, keys on the client IP (no identity), and
+    forgets idle clients only when they come back. Off by default.
+    """
+
+    def __init__(self, rate_per_s: float, burst: int) -> None:
+        if rate_per_s <= 0:
+            raise ValueError("rate_per_s must be positive")
+        if burst <= 0:
+            raise ValueError("burst must be positive")
+        self.rate = float(rate_per_s)
+        self.capacity = float(burst)
+        self._lock = threading.Lock()
+        self._buckets: dict[str, tuple[float, float]] = {}  # key -> (tokens, stamp)
+
+    def take(self, key: str) -> float:
+        """Consume one token; return 0.0 if allowed, else seconds until it would be."""
+        now = time.monotonic()
+        with self._lock:
+            tokens, stamp = self._buckets.get(key, (self.capacity, now))
+            tokens = min(self.capacity, tokens + (now - stamp) * self.rate)
+            if tokens >= 1.0:
+                self._buckets[key] = (tokens - 1.0, now)
+                return 0.0
+            self._buckets[key] = (tokens, now)
+            return (1.0 - tokens) / self.rate
+
+
 def _overloaded_response(exc: EngineOverloaded) -> HTTPException:
     """429 + Retry-After when the admission queue is full (load shedding).
 
@@ -193,6 +226,8 @@ def create_app(
     *,
     model_name: str | None = None,
     api_key: str | None = None,
+    rate_limit_rps: float | None = None,
+    rate_limit_burst: int | None = None,
 ) -> FastAPI:
     """Build the ASGI app around an engine (already loaded, not necessarily started)."""
     tokenizer = tokenizer if tokenizer is not None else getattr(engine, "tokenizer", None)
@@ -200,6 +235,50 @@ def create_app(
         raise ValueError("create_app needs a tokenizer (pass one or set engine.tokenizer)")
     model_id = model_name or engine.model_name
     requires_auth = api_key if api_key is not None else os.environ.get("NANOINFER_API_KEY")
+    limiter = (
+        _TokenBucket(rate_limit_rps, rate_limit_burst or max(1, int(rate_limit_rps or 1)))
+        if rate_limit_rps
+        else None
+    )
+
+    def rate_limit(request: HttpRequest) -> None:
+        if limiter is None:
+            return
+        client = request.client.host if request.client and request.client.host else "unknown"
+        wait = limiter.take(client)
+        if wait > 0:
+            engine.metrics.record_rejection("rate_limited")
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "message": f"rate limit exceeded for {client}; retry in {wait:.1f}s",
+                    "type": "rate_limit_error",
+                },
+                headers={"Retry-After": str(max(1, int(wait + 0.999)))},
+            )
+
+    def engine_error_response(exc: EngineError) -> HTTPException:
+        """Map an EngineError to the right status code.
+
+        Client-caused failures are 400; a request that was admitted and then lost its
+        KV capacity is a retryable 503 (not a 500), because the client did nothing
+        wrong and backoff is the correct action.
+        """
+        if exc.error_type == "invalid_request_error":
+            return HTTPException(
+                status_code=400,
+                detail={"message": str(exc), "type": "invalid_request_error"},
+            )
+        if exc.error_type == "server_overloaded":
+            return HTTPException(
+                status_code=503,
+                detail={"message": str(exc), "type": "server_overloaded"},
+                headers={"Retry-After": str(max(1, int(round(engine.config.overload_retry_after_s))))},
+            )
+        return HTTPException(
+            status_code=500,
+            detail={"message": f"inference failed: {exc}", "type": "server_error"},
+        )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -275,7 +354,9 @@ def create_app(
     # -- chat completions -----------------------------------------------------
     @app.post("/v1/chat/completions")
     async def chat_completions(
-        payload: ChatCompletionRequest, authorization: str | None = Header(default=None)
+        payload: ChatCompletionRequest,
+        authorization: str | None = Header(default=None),
+        _: None = Depends(rate_limit),
     ) -> Response:
         check_auth(authorization)
         if payload.n > 1:
@@ -395,11 +476,7 @@ def create_app(
         except EngineOverloaded as exc:
             raise _overloaded_response(exc) from exc
         except EngineError as exc:
-            # Client-caused failures (context overflow, unservable prompt) are 4xx.
-            raise HTTPException(
-                status_code=400,
-                detail={"message": str(exc), "type": "invalid_request_error"},
-            ) from exc
+            raise engine_error_response(exc) from exc
         except Exception as exc:
             raise HTTPException(
                 status_code=500,
@@ -429,7 +506,9 @@ def create_app(
     # -- text completions -----------------------------------------------------
     @app.post("/v1/completions")
     async def completions(
-        payload: CompletionRequest, authorization: str | None = Header(default=None)
+        payload: CompletionRequest,
+        authorization: str | None = Header(default=None),
+        _: None = Depends(rate_limit),
     ) -> Response:
         check_auth(authorization)
         if isinstance(payload.prompt, list):
@@ -524,11 +603,7 @@ def create_app(
         except EngineOverloaded as exc:
             raise _overloaded_response(exc) from exc
         except EngineError as exc:
-            # Client-caused failures (context overflow, unservable prompt) are 4xx.
-            raise HTTPException(
-                status_code=400,
-                detail={"message": str(exc), "type": "invalid_request_error"},
-            ) from exc
+            raise engine_error_response(exc) from exc
         except Exception as exc:
             raise HTTPException(
                 status_code=500,

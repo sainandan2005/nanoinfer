@@ -474,10 +474,12 @@ Stated plainly, because a reviewer will find out anyway:
   reason llama.cpp is 2.3–3.4x faster (with quantization + SIMD together).
 * **No GPU path.** Designed for it (see *What changes on a GPU* in
   [architecture.md](architecture.md)) but not implemented.
-* **Overload shedding happens at admission only.** A full queue returns 429 with a
-  fixed `Retry-After`; a request that is admitted and then cannot grow its KV cache
-  still surfaces as a 4xx/stream error, not a retryable 503. Queue-age-based
-  shedding and per-client limits are follow-ups in the postmortem.
+* **Overload handling is in-process.** Admission sheds with 429 + a fixed
+  `Retry-After` (depth and estimated-wait bounds), post-admission capacity
+  failures return 503, and per-client rate limiting is opt-in, in-memory and
+  IP-keyed. A real deployment still wants a gateway with identity/quota, and the
+  streaming path reports post-admission failures as an error frame because its
+  response status is already sent.
 * **Long-context decode is slow by construction.** The block-table gather and
   chunked softmax are O(context) per layer on CPU: ~232 ms/token at 8k context
   versus ~27.5 ms at short context.

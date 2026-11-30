@@ -146,11 +146,12 @@ Two invariants are load-bearing and tested:
 * a request appears in `waiting` at most once (a stale-iterator bug once
   duplicated a preempted request and ran it twice).
 
-Admission also has a **bound**: `Engine.add_request` rejects once
-`max_waiting_requests` (default 64) requests are already waiting, raising
-`EngineOverloaded`, which the API turns into **429 + `Retry-After`**. Without it,
-an overloaded server accepted every request, grew a queue it could not serve, and
-only failed work later — the failure mode is measured and written up in
+Admission has two **bounds**: a depth bound (`max_waiting_requests`, default 64)
+and a client-facing wait bound (`max_queue_wait_s`, default 30 s, estimated from
+recent step time and queue depth). Beyond either, `EngineOverloaded` is raised and
+the API answers **429 + `Retry-After`**. Without this, an overloaded server
+accepted every request, grew a queue it could not serve, and only failed work
+later — the failure mode is measured and written up in
 [postmortem-overload.md](postmortem-overload.md).
 
 ## 5. Engine threading
@@ -192,10 +193,15 @@ Two subtleties:
   `len(stop)-1` characters so a partial match never leaks into the stream, and the
   detokenizer is flushed on finish so streamed text equals non-streamed text.
 
-Overload is a first-class response, not a generic 500: a full admission queue
-returns **429** with `Retry-After` on both streaming and non-streaming endpoints
-(the SSE path rejects before the stream starts, so the client gets a status code
-rather than an error frame). `nanoinfer_rejected_requests_total` counts these.
+Overload is a first-class response, not a generic 500: a full admission queue or
+an over-deadline wait returns **429** with `Retry-After` on both streaming and
+non-streaming endpoints (the SSE path rejects before the stream starts, so the
+client gets a status code rather than an error frame), and a request that is
+admitted and then loses KV capacity returns **503** with `Retry-After`.
+`nanoinfer_rejected_requests_total{reason}` counts rejections (`queue_full`,
+`queue_wait`, `rate_limited`). An opt-in in-memory IP-keyed token bucket
+(`--rate-limit-rps`) limits per-client abuse; alert rules for all of this ship in
+`deploy/prometheus/nanoinfer-alerts.yml`.
 
 ## 7. Failure modes encoded as tests
 

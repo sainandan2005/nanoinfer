@@ -94,19 +94,26 @@ Done in this change:
   non-streaming paths);
 * the open-loop harness and both committed JSON artifacts.
 
-Follow-ups (not done, deliberately scoped out):
+Follow-ups completed in the ops-polish pass:
 
-* **mid-generation capacity failures still return 400 / a stream error**, not 503.
-  A request that is admitted and then cannot grow its KV cache is a server
-  capacity event; it should be retryable with the same backoff hint.
-* **shed on queue *age*, not depth.** A depth bound is machine- and model-size
-  dependent; the right signal is "estimated wait time exceeds the client's
-  deadline". That needs a TTFT/step-time estimate the engine can already compute
-  from metrics.
-* **per-client rate limiting** (the current bound is global) and a `Retry-After`
-  that reflects estimated queue wait rather than a fixed second.
-* **alerting**: page on `num_waiting` staying at the cap, or on KV usage pinned at
-  1.0 with preemptions rising. Metrics exist; alert rules do not.
+* **mid-generation capacity failures now return 503 + `Retry-After`** (the
+  streaming path still carries the error frame because its 200-class response was
+  already sent — documented in the API section of `architecture.md`);
+* **wait-time-based shedding**: `max_queue_wait_s` estimates the wait from recent
+  step time and queue depth, and rejects with 429 before the pure depth bound when
+  the engine is slow (regression-tested with an injected EWMA);
+* **per-client rate limiting** is available opt-in (`--rate-limit-rps`), an
+  in-memory IP-keyed token bucket;
+* **alert rules** ship in `deploy/prometheus/nanoinfer-alerts.yml` (shedding,
+  backlog, KV saturation, preemption rate, scheduler errors, p95 TTFT).
+
+Still open:
+
+* per-client limiting is per-process and has no identity/quota model; a gateway or
+  API-key quota belongs in front of this server;
+* `Retry-After` is a fixed estimate, and the wait estimate ignores the request's
+  own prefill/decode time;
+* no autoscaling signal is exposed beyond the metrics (queue age, KV pressure).
 
 ## Lessons
 

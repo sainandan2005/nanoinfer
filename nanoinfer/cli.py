@@ -40,6 +40,7 @@ def _engine_config_from_args(args: argparse.Namespace) -> EngineConfig:
         ("blas_prefill_min_tokens", "blas_prefill_min_tokens"),
         ("max_waiting_requests", "max_waiting_requests"),
         ("overload_retry_after_s", "overload_retry_after_s"),
+        ("max_queue_wait_s", "max_queue_wait_s"),
     ):
         value = getattr(args, attr, None)
         if value is not None:
@@ -94,6 +95,13 @@ def _add_engine_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Retry-After seconds returned with 429 responses (default 1.0)",
     )
+    group.add_argument(
+        "--max-queue-wait-s",
+        type=float,
+        default=None,
+        help="estimated queue wait above which requests are rejected with 429 "
+        "(default 30, 0 disables the check)",
+    )
     group.add_argument("--seed", type=int, default=None)
 
 
@@ -117,7 +125,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
         verbose=True,
     )
     print(f"model loaded in {time.perf_counter() - started:.2f}s")
-    app = create_app(engine, getattr(engine, "tokenizer", None), api_key=args.api_key)
+    app = create_app(
+        engine,
+        getattr(engine, "tokenizer", None),
+        api_key=args.api_key,
+        rate_limit_rps=args.rate_limit_rps,
+        rate_limit_burst=args.rate_limit_burst,
+    )
     print(f"serving on http://{args.host}:{args.port}  (OpenAI-compatible at /v1/chat/completions)")
     uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
     return 0
@@ -241,6 +255,18 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--api-key", default=None, help="require this bearer token")
+    serve.add_argument(
+        "--rate-limit-rps",
+        type=float,
+        default=None,
+        help="per-client requests/second (in-memory, IP keyed; default disabled)",
+    )
+    serve.add_argument(
+        "--rate-limit-burst",
+        type=int,
+        default=None,
+        help="per-client token-bucket burst (default: ceil(rate))",
+    )
     serve.add_argument("--log-level", default="info")
     _add_engine_args(serve)
     serve.set_defaults(func=cmd_serve)
