@@ -58,10 +58,14 @@ jobs:
           PY
       - name: Compare against the reference implementation
         run: |
+          # SmolLM2 must be byte-identical on the fixture. Qwen2.5 gets a
+          # tolerance of 4 for the documented \p{N} ~ \d approximation (the
+          # fixture contains four variants of a line with ½/⅓/⅔/¼).
           python bench/diagnostics/tokenizer_parity.py \
-            --tokenizer-json models/smollm2-135m/tokenizer.json \
+            --tokenizer-json models/smollm2-135m/tokenizer.json
+          python bench/diagnostics/tokenizer_parity.py \
             --tokenizer-json models/qwen2.5-0.5b/tokenizer.json \
-            --max-mismatches 1
+            --max-mismatches 4
 
   test:
     name: tests (${{ matrix.os }}, py${{ matrix.python }})
