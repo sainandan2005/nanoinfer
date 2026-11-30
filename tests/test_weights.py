@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from nanoinfer.config import ModelConfig, tiny_llama_config
+from nanoinfer.testing import iter_tiny_configs, random_weights
 from nanoinfer.weights import ModelWeights, WeightsError, load_weights, map_hf_tensors
 
 _DTYPE_CODES = {
@@ -421,3 +422,26 @@ def test_modelweights_container_behaviour() -> None:
     assert "ModelWeights" in repr(weights)
     with pytest.raises(KeyError, match="unknown weight"):
         weights["nope"]
+
+
+# -- config arithmetic ---------------------------------------------------------
+@pytest.mark.parametrize(
+    "name,config",
+    [(name, config) for name, config in iter_tiny_configs() if not config.mlp_bias],
+)
+def test_nominal_param_count_matches_weight_tensors(name: str, config: ModelConfig) -> None:
+    """`cli info` sizes memory from the config alone, so the formula must be exact.
+
+    It used to omit the o_proj matrices and the final norm, reporting 124.6M for a
+    model whose actual tensors sum to 134.5M -- a small lie in the tool that tells
+    you whether the model fits in RAM.
+    """
+    weights = random_weights(config, seed=3)
+    seen: set[int] = set()
+    total = 0
+    for array in weights.values():
+        if id(array) in seen:
+            continue
+        seen.add(id(array))
+        total += int(array.size)
+    assert config.num_params_nominal == total, name

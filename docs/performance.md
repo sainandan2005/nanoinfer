@@ -37,9 +37,10 @@ relabelled as 16 tokens. That was fair. The harness has been rebuilt:
   still running and spinning (two of them wedged engine loops at 100% CPU, ~4.5 of
   12 threads). That is why the old numbers came out 1.2–2.2x lower depending on the
   point and varied by 40% between runs. The new spread columns show what a quiet
-  machine looks like: under 2% between repeats for most points, with the widest
-  final point being Qwen at 8 concurrent (24.4–28.5 tok/s). The old headline table
-  is withdrawn rather than quietly re-scaled.
+  machine looks like: under 2% between repeats for most points. The widest
+  committed spread is the batched arm of the serial comparison (79.3–97.5 tok/s
+  across its three runs); the sweep's Qwen 8-concurrent point spans 24.4–28.5. The
+  old headline table is withdrawn rather than quietly re-scaled.
 * **In-process vs HTTP is stated.** `bench/run_sweep.py` drives the `Engine`
   directly with random token ids: no HTTP, no tokenizer, no detokenizer. That is
   the right way to measure the runtime. A separate HTTP measurement (below) shows
@@ -50,7 +51,7 @@ relabelled as 16 tokens. That was fair. The harness has been rebuilt:
 | | |
 |---|---|
 | CPU | Intel64 Family 6 Model 186, 12 threads |
-| RAM budget used | ~0.51 GiB weights (fp32) + 0.72 GiB KV pool |
+| RAM budget used | ~0.50 GiB weights (fp32) + 0.70 GiB KV pool |
 | OS / Python | Windows 10 26300 / CPython 3.11.9 |
 | NumPy | 2.4.6 (OpenBLAS, engine pins 2 BLAS threads) |
 | Model | SmolLM2-135M-Instruct, 30 layers, 9 query / 3 KV heads, head_dim 64, 49k vocab |
@@ -108,9 +109,13 @@ step for the entire batch):
 That table is why the threshold is **4**. It used to be 8, justified by a noisy
 single-run corpus whose batch-8 row was non-monotonic; measured properly, the
 GEMV path at 8 rows costs 1.63x more than one GEMM, i.e. the old constant was
-sending 8 concurrent sequences down the slow path. Fixing it moved 8-concurrent
-throughput from 65 to 96 tok/s and the serial-vs-batched win from 1.71x to 2.54x.
-Raw data: [`bench/results/microbench_gemv.csv`](../bench/results/microbench_gemv.csv).
+sending 8 concurrent sequences down the slow path. A dedicated paired A/B at the
+two thresholds (`bench/diagnostics/dispatch_ablation.py`, CSV committed) measured
+8-concurrent throughput at **59.4 → 86.8 tok/s** and the serial-vs-batched win at
+**1.64x → 2.40x** across three paired repetitions each; the standalone sweep in
+this document measured 95.8 tok/s at threshold 4. Raw data:
+[`bench/results/microbench_gemv.csv`](../bench/results/microbench_gemv.csv) and
+[`bench/results/dispatch_ablation.csv`](../bench/results/dispatch_ablation.csv).
 
 **Why is the gain only 3.6x at 16 concurrent, when GPUs get 10–20x?** Decode is
 bound by reading the 538 MB of weights once per step. A batch amortises that read
@@ -291,7 +296,7 @@ architecture on the same machine: 494M params, **7:1 GQA** (14 query / 2 KV head
 
 | | SmolLM2-135M | Qwen2.5-0.5B | ratio |
 |---|---:|---:|---:|
-| Params (fp32 weights) | 135M (538 MB) | 494M (1,885 MB) | 3.7x |
+| Params (fp32 weights) | 135M (538 MB) | 494M (1,976 MB) | 3.7x |
 | Single-stream decode | 41.4 tok/s | 15.2 tok/s | 2.7x slower |
 | Prefill throughput | 249–426 tok/s | 67–150 tok/s | ~2.9x slower |
 | Serial vs batched (8 × 32 tokens) | 6.76 s → 2.65 s (2.54x) | 23.04 s → 9.16 s (2.51x) | similar |
@@ -335,6 +340,7 @@ pip install -e ".[dev]"
 python -m nanoinfer.cli download smollm2-135m --out models
 python bench/run_sweep.py --model-dir models/smollm2-135m --repeat 3   # writes CSV + SVG
 python bench/diagnostics/profile.py --model-dir models/smollm2-135m    # micro-benchmarks
+python bench/diagnostics/dispatch_ablation.py --model-dir models/smollm2-135m
 python bench/diagnostics/attention_cost.py --model-dir models/smollm2-135m
 python bench/diagnostics/sampler_cost.py --model-dir models/smollm2-135m
 python examples/http_loadtest.py --base-url http://127.0.0.1:8000/v1 --requests 16 \

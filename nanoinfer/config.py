@@ -146,14 +146,21 @@ class ModelConfig:
 
     @property
     def num_params_nominal(self) -> int:
-        """Parameter count for the untied architecture (embeddings counted once)."""
+        """Exact parameter count implied by this config (incl. tied/untied head)."""
         h, i, v = self.hidden_size, self.intermediate_size, self.vocab_size
         head_dim, n_kv, n_q = self.resolved_head_dim, self.num_key_value_heads, self.num_attention_heads
-        per_layer_attn = h * (n_q + 2 * n_kv) * head_dim
+        # qkv output is (n_q + 2*n_kv) * head_dim; o_proj is (h, n_q*head_dim).
+        per_layer_attn = h * head_dim * (2 * n_q + 2 * n_kv)
         per_layer_mlp = 3 * h * i
         per_layer_norm = 2 * h
+        per_layer_bias = head_dim * (n_q + 2 * n_kv) if self.attention_bias else 0
         embed = v * h
-        return self.num_hidden_layers * (per_layer_attn + per_layer_mlp + per_layer_norm) + embed
+        head = embed if self.tie_word_embeddings else 2 * embed
+        return (
+            self.num_hidden_layers * (per_layer_attn + per_layer_mlp + per_layer_norm + per_layer_bias)
+            + head
+            + h  # final norm
+        )
 
 
 @dataclass
@@ -174,7 +181,7 @@ class EngineConfig:
     """Size of the paged KV pool. Memory per block is
     ``2 (K,V) * num_layers * block_size * num_kv_heads * head_dim * 4 bytes``.
     At SmolLM2-135M (30 layers, 3 KV heads, head_dim 64, block_size 16) one
-    block is ~720 KiB, so 512 blocks is ~368 MiB of KV cache — sized to fit
+    block is 720 KiB, so 512 blocks is ~360 MiB of KV cache — sized to fit
     comfortably next to ~500 MiB of fp32 weights on a 16 GB laptop."""
 
     max_num_seqs: int = 32
@@ -205,10 +212,12 @@ class EngineConfig:
     (see :mod:`nanoinfer.blas`).
 
     Small GEMMs are *slower* with many BLAS threads: on a 12-vCPU machine a
-    (4,576)x(576,1536) matmul takes 0.47 ms on 1 thread and 3.8 ms on 12, and a
-    decode step issues ~210 of them. Capping this was worth 2x throughput and 7x
-    TTFT on the development machine. The engine is the unit of parallelism;
-    per-call thread fan-out just adds barriers."""
+    (4,576)x(576,1536) matmul takes 0.29 ms with 2 threads and 2.37 ms with 12,
+    and a decode step issues ~210 of them. The trade-off cuts both ways: a
+    *prefill*-sized (1024,576)x(576,1536) matmul is 1.8x faster with 12 threads,
+    so this single policy costs long-prompt prefill time. Raw data in
+    ``bench/results/microbench_blas.csv``. The engine is the unit of parallelism;
+    per-call thread fan-out mostly adds barriers during decode."""
 
     def __post_init__(self) -> None:
         if self.block_size <= 0:

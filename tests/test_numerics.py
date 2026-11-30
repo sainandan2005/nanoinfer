@@ -75,10 +75,8 @@ def test_chunked_prefill_matches_oneshot(config, weights, config_engine, tokens)
 def test_incremental_decode_matches_oneshot(config, weights, config_engine, tokens):
     model = new_model(config, weights, config_engine)
     model.forward(build_forward_batch([(tokens[:4], 0, [3, 7])], BLOCK_SIZE))
-    logits = None
     for n in range(4, 9):
         logits = model.forward(build_forward_batch([(tokens[: n + 1], n, [3, 7, 9])], BLOCK_SIZE))
-    assert logits is not None
 
     fresh = new_model(config, weights, config_engine)
     oneshot = fresh.forward(build_forward_batch([(tokens[:9], 0, [3, 7, 9])], BLOCK_SIZE))
@@ -105,7 +103,6 @@ def test_paged_attention_matches_naive(config, weights, config_engine, tokens):
     model.forward(batch)
 
     # Recompute layer-0 q/k/v by hand and compare attention in isolation.
-    hidden = config.hidden_size
     head_dim = config.resolved_head_dim
     n_heads = config.num_attention_heads
     n_kv = config.num_key_value_heads
@@ -122,7 +119,6 @@ def test_paged_attention_matches_naive(config, weights, config_engine, tokens):
     cos, sin = rope.cos_sin(np.arange(len(tokens)))
     q = RotaryEmbedding.apply(np.ascontiguousarray(q), cos, sin)
     k = RotaryEmbedding.apply(np.ascontiguousarray(k), cos, sin)
-    assert hidden > 0
 
     k_pool = np.zeros((64 * BLOCK_SIZE, n_kv, head_dim))
     v_pool = np.zeros_like(k_pool)

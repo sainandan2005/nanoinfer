@@ -98,10 +98,7 @@ class Scheduler:
         for queue in (self.waiting, self.running):
             for request in list(queue):
                 if request.request_id == request_id:
-                    if isinstance(queue, deque):
-                        queue.remove(request)
-                    else:
-                        queue.remove(request)
+                    queue.remove(request)
                     if request.block_table is not None:
                         request.block_table.release()
                         request.block_table = None

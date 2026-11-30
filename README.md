@@ -11,7 +11,7 @@ Byte-level BPE → transformer forward pass → paged KV cache → continuous ba
 [![CI](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml/badge.svg)](https://github.com/sainandan2005/nanoinfer/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![NumPy only](https://img.shields.io/badge/engine-NumPy-013243?logo=numpy&logoColor=white)](https://numpy.org/)
-[![Tests](https://img.shields.io/badge/tests-254-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-257-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
 [Architecture](docs/architecture.md) · [Design decisions](docs/design-decisions.md) · [Performance](docs/performance.md) · [Benchmarks](bench/results)
@@ -113,7 +113,7 @@ runs the whole thing on a free Colab CPU runtime.
 | **Attention** | paged attention over block tables, GQA broadcasting, chunked online softmax (bounded memory at long context) |
 | **KV memory** | paged block pool with refcounts, content-hashed prefix sharing, LRU-ish eviction |
 | **Scheduling** | continuous batching, chunked prefill, admission control, recompute-based preemption |
-| **Sampling** | greedy, temperature, top-k, top-p, min-p, repetition penalty, per-request seeded RNG; bounded-candidate truncation with an exactness fallback (5.5x faster top-p, ADR-12) |
+| **Sampling** | greedy, temperature, top-k, top-p, min-p, repetition penalty, per-request seeded RNG; bounded-candidate truncation with an exactness fallback (5.3x faster top-p, ADR-12) |
 | **Serving** | OpenAI-compatible `/v1/chat/completions` + `/v1/completions`, SSE streaming, cancellation, stop strings, Prometheus metrics |
 | **Ops** | `nanoinfer info` (sizes the KV cache for your machine), `download`, `generate`, `serve`, diagnostics, benchmarks |
 
@@ -159,9 +159,11 @@ Two results worth reading the analysis for:
 * **The 8 → 16 concurrency jump is a dispatch decision.** Below 4 rows, one GEMV
   per row beats a single skinny GEMM; above it the shared weight read wins. The
   threshold used to be 8 — justified by a noisy single-run table — which sent
-  8-concurrent decode down the slow path (137 ms/step instead of 84). Correcting
-  it to 4 moved throughput at 8 concurrent from 65 to 96 tok/s. See
-  [`nn/ops.py`](nanoinfer/nn/ops.py) and `bench/results/microbench_gemv.csv`.
+  8-concurrent decode down the slow path (137 ms/step instead of 84). A paired A/B
+  at the two thresholds moved 8-concurrent throughput from 59 to 87 tok/s
+  (serial-vs-batched 1.64x → 2.40x); the standalone sweep measured 96 tok/s at
+  threshold 4. See [`nn/ops.py`](nanoinfer/nn/ops.py),
+  `bench/results/microbench_gemv.csv` and `bench/results/dispatch_ablation.csv`.
 * **Capping BLAS threads is a trade-off, not a free win.** On a 12-vCPU box a
   decode-sized `(4,576)@(576,1536)` matmul costs 0.29 ms with 2 threads and
   2.37 ms with 12 (a decode step issues ~210 of them). But a *prefill*-sized
@@ -171,12 +173,12 @@ Two results worth reading the analysis for:
 
 ## Tests
 
-**254 tests**, all offline: a tiny randomly initialised model exercises every code
+**257 tests**, all offline: a tiny randomly initialised model exercises every code
 path, and the checkpoint tests build their own synthetic safetensors files. No
 weights download required to run the suite.
 
 ```bash
-pytest -q     # 254 passed
+pytest -q     # 257 passed
 ruff check .  # clean
 ```
 
@@ -185,12 +187,14 @@ miss — chunked prefill must equal one-shot prefill, incremental decode must eq
 one-shot prefill, batching must be transparent across rows, paged attention must
 equal a naive reference, the GEMV and GEMM dispatch paths must agree numerically,
 and prefix caching must never hand a sequence its entire prompt. A mutation-testing
-pass (inject a realistic bug, see whether anything fails) then closed three gaps:
+pass (inject a realistic bug, see whether anything fails) then closed four gaps:
 the RoPE rotation now checks against a literal formula instead of only itself, the
 scheduler's `+1` headroom and `ignore_eos` each have a test that fails when the
 line is deleted, and prefix adoption is compared against a cold engine token for
-token. Every real bug found during development has a regression test; the table of
-them is in [docs/architecture.md §7](docs/architecture.md).
+token. Every bug that can be pinned down deterministically has a regression test;
+two platform-specific ones (Windows timer granularity, BLAS oversubscription) are
+documented in [docs/architecture.md §7](docs/architecture.md) with their evidence
+rather than a unit test.
 
 ## Design decisions
 
@@ -221,7 +225,7 @@ Qwen2/2.5, Mistral, TinyLlama. Verified end to end:
 | `smollm2-135m` | 135M | default; 3:1 GQA, tied embeddings, 49k vocab | 41 tok/s single-stream, 136 at 16 concurrent |
 | `qwen2.5-0.5b` | 494M | 7:1 GQA, **QKV bias**, 152k vocab, 32k ctx | 15 tok/s single-stream, 40 at 16 concurrent |
 
-Qwen is 2.7× slower per token with 3.7× the parameters (1.9 GiB fp32 of weights to
+Qwen is 2.7× slower per token with 3.7× the parameters (1.84 GiB fp32 of weights to
 stream per step, including a 545 MB 152k-vocab output head). Both are measured, not
 estimated — see
 [docs/performance.md](docs/performance.md#second-model-qwen255-05b).
@@ -291,14 +295,14 @@ nanoinfer/
 ├── bench/
 │   ├── run_sweep.py        # the benchmark harness behind the numbers
 │   ├── plot.py             # dependency-free SVG charts
-│   ├── diagnostics/        # profile, attention cost, sampler cost, tokenizer parity
+│   ├── diagnostics/        # profile, dispatch ablation, attention/sampler cost, tokenizer parity
 │   ├── results/            # committed CSV + environment (SmolLM2-135M)
 │   ├── results-qwen/       # committed CSV (Qwen2.5-0.5B)
 │   └── plots/              # committed SVG
 ├── examples/               # chat CLI, HTTP load test, curl recipes
 ├── notebooks/              # Colab CPU demo (free tier, no GPU)
 ├── docs/                   # architecture, ADRs, performance analysis
-└── tests/                  # 254 tests
+└── tests/                  # 257 tests
 ```
 
 ## License

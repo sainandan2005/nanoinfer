@@ -1,0 +1,13 @@
+threshold,repetition,mode,requests,output_tokens_per_request,wall_seconds,throughput_tok_s,ttft_mean_ms,itl_mean_ms,serial_vs_batched
+8,0,serial,8,32,7.071,36.21,97.3,25.4,
+8,0,continuous_batching,8,32,4.308,59.42,613.7,119.2,1.641
+4,0,serial,8,32,7.085,36.13,92.0,25.6,
+4,0,continuous_batching,8,32,2.949,86.8,578.1,76.5,2.402
+8,1,serial,8,32,7.299,35.07,96.3,26.3,
+8,1,continuous_batching,8,32,4.296,59.59,615.5,118.7,1.699
+4,1,serial,8,32,7.741,33.07,106.6,27.8,
+4,1,continuous_batching,8,32,3.362,76.15,563.0,90.3,2.303
+8,2,serial,8,32,7.126,35.93,92.8,25.7,
+8,2,continuous_batching,8,32,4.344,58.93,562.6,122.0,1.64
+4,2,serial,8,32,7.448,34.37,95.1,27.0,
+4,2,continuous_batching,8,32,2.892,88.53,553.2,75.4,2.576

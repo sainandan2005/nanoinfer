@@ -167,7 +167,7 @@ def cmd_info(args: argparse.Namespace) -> int:
     config = ModelConfig.from_json(args.model_dir)
     print(json.dumps(config.to_dict(), indent=2))
     print()
-    print(f"nominal parameters : {config.num_params_nominal / 1e6:.1f}M")
+    print(f"parameters (config) : {config.num_params_nominal / 1e6:.1f}M")
     print(f"layers/heads/kv     : {config.num_hidden_layers}/{config.num_attention_heads}/{config.num_key_value_heads}"
           f"  (GQA ratio {config.num_query_groups}:1, head_dim {config.resolved_head_dim})")
     print(f"vocab/context       : {config.vocab_size} / {config.max_position_embeddings}")
@@ -182,7 +182,7 @@ def cmd_info(args: argparse.Namespace) -> int:
     )
     per_block = cache.nbytes_per_block
     print()
-    print(f"weights (fp32)      : {config.num_params_nominal * 4 / 2**20:.0f} MiB")
+    print(f"weights (fp32, calc) : {config.num_params_nominal * 4 / 2**20:.0f} MiB")
     print(f"KV per token        : {per_block / cache.block_size / 1024:.1f} KiB")
     print(f"KV per block ({args.block_size:>2d} tok): {per_block / 2**20:.2f} MiB")
     print(f"KV pool             : {cache.num_blocks} blocks = {cache.nbytes / 2**20:.0f} MiB "

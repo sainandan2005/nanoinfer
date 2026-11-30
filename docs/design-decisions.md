@@ -330,12 +330,15 @@ one GEMM, median of 7 runs, min/max recorded) and set
 * Forced-path whole-model decode (SmolLM2-135M, ms/step): GEMV wins 1.45x at 2 rows
   and 1.18x at 3, ties at 4, and loses from 6 up (137 vs 84 ms at 8 rows). Threshold
   = 4.
-* The old threshold of 8 sent 8-concurrent decode down the 1.63x-slower path:
-  fixing it took 8-concurrent throughput from 65 to 96 tok/s and the serial-vs-
-  batched win from 1.71x to 2.54x.
+* The old threshold of 8 sent 8-concurrent decode down the 1.63x-slower path. A
+  paired A/B at the two thresholds (`bench/diagnostics/dispatch_ablation.py`, CSV
+  committed) moved 8-concurrent throughput from 59.4 to 86.8 tok/s and the
+  serial-vs-batched win from 1.64x to 2.40x across three paired repetitions; the
+  standalone sweep reached 95.8 tok/s at threshold 4.
 * The comparison is a script (`bench/diagnostics/profile.py --only gemv`), not a
-  paragraph: raw data in `bench/results/microbench_gemv.csv`. Re-run it after
-  touching the threshold or the weight layout.
+  paragraph: raw data in `bench/results/microbench_gemv.csv` and
+  `bench/results/dispatch_ablation.csv`. Re-run it after touching the threshold or
+  the weight layout.
 * A unit test forces both paths at every row count 1–9 and asserts they agree
   numerically, so dispatch can never silently change results (it previously claimed
   that in the README without a test).
