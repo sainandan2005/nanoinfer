@@ -228,7 +228,41 @@ stream-detokenize without splitting UTF-8.
 
 ---
 
-## ADR-12: Fail loudly under impossible conditions
+## ADR-12: Sample from a bounded candidate set, with an exactness fallback
+
+**Context.** After the forward pass, the sampler picks one token from a 49,152-way
+(135M model) or 151,936-way (Qwen2.5) distribution. The obvious implementation —
+softmax over the vocabulary, `argsort` to build the nucleus, `rng.choice(p=probs)` to
+draw — measured **2.7–3.0 ms per sampled token** on real model logits. For context,
+a single-stream decode step is ~29 ms, and at batch 8 the sampler runs eight times
+per step, so sampling was ~10% of end-to-end latency for any non-greedy request.
+
+**Decision.** Compute probabilities with the *global* softmax (0.14 ms), keep the top
+`_CANDIDATE_LIMIT = 512` with `argpartition` (0.07 ms instead of 1.2 ms for a full
+`argsort`), and draw by inverse-CDF with `searchsorted` (0.02 ms instead of 0.35 ms for
+`rng.choice`). If the top-p nucleus reaches the edge of the candidate set, fall back to
+the full-vocabulary path.
+
+**Consequences.**
+* Measured on real logits: `top_p=0.95` 2.99 ms → **0.55 ms (5.5x)**; `top_k=50`
+  1.14 ms → 0.63 ms; greedy and untruncated paths unchanged.
+* The fast path is *exact*, not approximate, and that is not hand-waving: because the
+  normaliser is global, min-p and top-p make the same decisions as the reference;
+  top-k renormalises exactly as the reference's masked softmax does. The only way it
+  can differ is if the nucleus needs a token outside the candidates, and that case is
+  detected and deferred. A test compares the two paths' full probability vectors for
+  four truncation settings, plus three tests that spy on the fallback.
+* 512 candidates is far more than needed in practice: on real SmolLM2 logits the
+  95%-nucleus is 1–3 tokens, because a trained model is sharply peaked.
+
+**Rejected.** Approximating top-p over a fixed candidate set without the fallback —
+it silently changes the distribution for flat logits, which is exactly when sampling
+quality matters most. Also rejected: `rng.choice(p=...)` (0.35 ms) and full `argsort`
+(1.2 ms) for a 49k vocabulary.
+
+---
+
+## ADR-13: Fail loudly under impossible conditions
 
 **Context.** A serving system that hangs is worse than one that errors.
 

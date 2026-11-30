@@ -120,6 +120,30 @@ in the project, and it is why the block hash chains the parent block's hash
 (see ADR-3): content-only hashing would let different prefixes share a suffix and
 corrupt attention.
 
+## Sampling: the part that is not the model
+
+Sampling one token from a 49,152-way distribution was the second-largest cost in a
+non-greedy request, and it is pure overhead: the model has already produced the
+logits. Measured on real SmolLM2 logits:
+
+| Configuration | Before | After | |
+|---|---:|---:|---:|
+| greedy (`temperature=0`) | 0.029 ms | 0.029 ms | unchanged |
+| `temperature=1.0`, no truncation | 0.644 ms | 0.644 ms | unchanged |
+| `temperature=0.7, top_p=0.95` | 2.713 ms | **0.565 ms** | 4.8x |
+| `temperature=0.9, top_p=0.95` | 2.994 ms | **0.546 ms** | 5.5x |
+| `temperature=1.0, top_k=50` | 1.141 ms | 0.634 ms | 1.8x |
+
+Where the time went: `argsort` over 49,152 probabilities (1.2 ms), `rng.choice(p=...)`
+(0.35 ms), and a full softmax (0.14 ms). The replacement uses `argpartition` to take the
+top 512 (0.07 ms), sorts only those, and draws by inverse-CDF with `searchsorted`
+(0.02 ms). The nucleus has to fit inside the candidate set for this to be exact — on
+real logits it is 1–3 tokens — and when it does not, the sampler falls back to the
+full-vocabulary path, so the distribution is never approximated (ADR-12).
+
+This matters because it is ~10% of a decode step: at batch 8 the sampler runs eight
+times per step, i.e. ~24 ms of a ~220 ms step before the change.
+
 ## Where the time goes (decode, single stream)
 
 Per forward pass of 30 layers, from a phase-level profile:

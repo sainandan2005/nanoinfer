@@ -113,7 +113,7 @@ runs the whole thing on a free Colab CPU runtime.
 | **Attention** | paged attention over block tables, GQA broadcasting, chunked online softmax (bounded memory at long context) |
 | **KV memory** | paged block pool with refcounts, content-hashed prefix sharing, LRU-ish eviction |
 | **Scheduling** | continuous batching, chunked prefill, admission control, recompute-based preemption |
-| **Sampling** | greedy, temperature, top-k, top-p, min-p, repetition penalty, per-request seeded RNG |
+| **Sampling** | greedy, temperature, top-k, top-p, min-p, repetition penalty, per-request seeded RNG; bounded-candidate truncation with an exactness fallback (5.5x faster top-p, ADR-12) |
 | **Serving** | OpenAI-compatible `/v1/chat/completions` + `/v1/completions`, SSE streaming, cancellation, stop strings, Prometheus metrics |
 | **Ops** | `nanoinfer info` (sizes the KV cache for your machine), `download`, `generate`, `serve`, diagnostics, benchmarks |
 
@@ -182,7 +182,7 @@ has a regression test; the table of them is in
 
 ## Design decisions
 
-Twelve ADRs in [docs/design-decisions.md](docs/design-decisions.md), each with
+Thirteen ADRs in [docs/design-decisions.md](docs/design-decisions.md), each with
 context, alternatives and costs. Highlights:
 
 * **ADR-1** — implement in NumPy instead of wrapping PyTorch: on CPU, torch is not
@@ -194,7 +194,7 @@ context, alternatives and costs. Highlights:
   as a Python class default. Trusting the config turned a 0.5B model into fluent
   gibberish.
 * **ADR-10** — cap BLAS threads; measured table above.
-* **ADR-12** — fail loudly: a prompt too big for the KV pool gets an actionable
+* **ADR-13** — fail loudly: a prompt too big for the KV pool gets an actionable
   error naming the flag to raise, never a hung request.
 
 ## Supported models
