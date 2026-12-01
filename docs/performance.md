@@ -10,49 +10,21 @@ They are not comparable to vLLM on a GPU, and they are not intended to be. What
 they demonstrate is the *serving behaviour* — batching, prefill scaling, prefix
 caching, KV pressure — with every layer of the stack visible and measured.
 
-## How these numbers are measured (and why the old ones were withdrawn)
+## How these numbers are measured
 
-An adversarial review of this repo found that the previous headline numbers were
-presented as "medians of repeated runs" while half the experiments were single
-runs, that the serial and batched arms were timed minutes apart (so machine drift
-was sold as a batching win), and that one TTFT figure was the 32-token row
-relabelled as 16 tokens. That was fair. The harness has been rebuilt:
-
-* **Every point is repeated.** `--repeat 3` now applies to all four experiments,
-  not just throughput. The CSV keeps the median run *and* the min/max of the
-  repeats (`runs`, `throughput_min_tok_s`, …, `ttft_mean_max_ms`).
-* **Compared arms are paired in time.** Serial vs continuous batching alternates
-  arms within each repetition and takes the ratio *inside* the repetition, so a
-  machine that slows down for a minute slows both arms down. The 8-request
-  speedup is therefore a median of 3 paired ratios with a min/max, not the ratio
-  of two numbers measured minutes apart.
-* **Every measured arm starts with a cold prefix cache.** Repeating a point with
-  prefix caching on silently measures a *warm-cache* run: the first repetition
-  pays the prefill, the second adopts it and looks ~20x faster, and the median
-  then reports fiction. The harness clears the cache before each arm and records
-  `prefix_cache_saved_tokens`, which is 0 for every cold arm in the committed
-  CSVs and 3968 for the deliberately warm prefix experiment.
-* **The machine is verified idle.** This was the uncomfortable one: the earlier
-  numbers were measured while six Python processes from previous experiments were
-  still running and spinning (two of them wedged engine loops at 100% CPU, ~4.5 of
-  12 threads). That is why the old numbers came out 1.2–2.2x lower depending on the
-  point and varied by 40% between runs. The new spread columns show what a quiet
-  machine looks like: under 2% between repeats for most points. The widest
-  committed spread is the batched arm of the serial comparison (77.9–80.6 tok/s
-  across its three runs); the sweep's Qwen 8-concurrent point spans 31.3–31.9. The
-  old headline table is withdrawn rather than quietly re-scaled.
-* **Session-level drift remains.** This is a 15 W hybrid laptop CPU (2 P-cores + 8
-  E-cores, no affinity or power pinning). Within a run the repeats agree closely,
-  but the same configuration can be 20–40% faster or slower in a different session
-  — the paired external-baseline work observed llama.cpp's *own* throughput move
-  35% between measurement windows while its within-window samples stayed tight.
-  Read absolute tok/s as "this machine, this session" and prefer the committed
-  ratios (batching speedup, prefix-cache win, external comparison); those were
-  stable across sessions.
-* **In-process vs HTTP is stated.** `bench/run_sweep.py` drives the `Engine`
-  directly with random token ids: no HTTP, no tokenizer, no detokenizer. That is
-  the right way to measure the runtime. A separate HTTP measurement (below) shows
-  what the full server costs on top.
+* **Every point is repeated** (`--repeat 3`); the CSV keeps the median run and the
+  min/max of the repeats.
+* **Compared arms alternate within each repetition**, and the ratio is taken
+  inside the repetition, so a machine that slows down slows both arms.
+* **Every measured arm starts with a cold prefix cache.** `prefix_cache_saved_tokens`
+  records what the cache actually saved (0 for cold arms).
+* **The machine is verified idle** before measurement; the spread columns show
+  repeat stability (mostly under 2%).
+* **Absolute tok/s is "this machine, this session".** A 15 W hybrid CPU drifts
+  20-40% between sessions; prefer the paired ratios (batching, prefix cache,
+  external baseline), which were stable.
+* **The sweep drives the Engine directly** with random token ids: no HTTP,
+  tokenizer or detokenizer. The HTTP measurement below adds server overhead.
 
 ## Environment
 
@@ -408,39 +380,14 @@ accuracy budget (0.23% CE) to stay within.
 Absolute tok/s in the CSV drifted with the box; the fp32-vs-int8 ratio is the
 stable number.
 
-**The GPU attempt was run and lost.** [`notebooks/w8a16_triton_t4.ipynb`](../notebooks/w8a16_triton_t4.ipynb)
-was executed on a free Colab Tesla T4 (torch 2.14.1+cu130, Triton 3.8.0). The
-naive W8A16 kernel is correct — 12/12 checks against `torch.matmul(x, (q*scale).t())`,
-worst error 2.3e-5 = 1.4e-6 of the output peak — and the weights are 3.97x smaller,
-but it is **1.7–9x slower than cuBLAS fp32**: 0.11–0.60x speedup, reaching
-4.5–20.7 GB/s where fp32 reaches 63–248 GB/s. On the only DRAM-bound shape
-(576→49152 `lm_head`), fp32 already hits 247.8 GB/s (close to the T4's ~320 GB/s
-peak) while the kernel reaches 20.7 GB/s, so the byte saving is lost to kernel
-inefficiency: rows 1–8 are padded to a 16-row MMA tile, the narrow shapes are
-~0.02 ms and launch-dominated, and Turing has no TF32 or mixed int8×fp32
-tensor-core path. No W8A16 speedup is claimed; the next step is kernel engineering
-(GEMV-style vectorised loads, W8A8 for INT8 tensor cores, or CUTLASS), not a
-scheduler change. Full table, caveats and next steps:
-[`bench/external/w8a16_triton_result.md`](../bench/external/w8a16_triton_result.md),
-raw JSON [`w8a16_triton.json`](../bench/external/w8a16_triton.json). A second
-iteration tried wider/coalesced W8A16 tiles (still 0.10–0.60x, ~20.5 GB/s — the
-gap is the kernel formulation, not tile sizes) and a W8A8 kernel for Turing's INT8
-tensor cores, which **failed to compile** under Triton 3.8 on sm_75
-(`PassManager::run failed`), so W8A8 has no result to report. The one remaining
-hardware path is fp16 tensor cores (int8 weights dequantized to fp16 in-kernel);
-it is proposed, not measured. See
-[`bench/external/w8a16_v2_triton_result.md`](../bench/external/w8a16_v2_triton_result.md).
-
-A third attempt did measure the fp16-tensor-core variant on a Kaggle T4 (Triton
-3.6.0, torch 2.11): int8 weights dequantized to fp16 in-kernel, fp16 activations,
-fp32 accumulate. It is correct (15/15, fp16-vs-fp32 error 0.8–1.7%) but still
-0.09–0.60x cuBLAS fp32 and 0.13–0.24x cuBLAS fp16. The useful number is the
-ceiling: cuBLAS fp16 on fp16 weights is 0.24 ms vs fp32's 0.46 ms on `lm_head`, so
-Turing's tensor cores are a real 2x path — the naive Triton kernel simply reaches
-~20 GB/s where a mature kernel reaches the memory system. Conclusion: the
-naive-kernel route is closed; a competitive W8A16 path needs CUTLASS/fused-kernel
-work or an Ampere+ GPU where TF32/INT8 have compiler support
-([v3 result](../bench/external/w8a16_v3_triton_result.md)).
+**The GPU attempts lost.** Three W8A16/W8A8 kernels were measured on a Tesla
+T4 (int8 -> fp32 FMA, wider tiles, fp16 tensor cores, and an int8 `tl.dot`
+variant). Where they compiled they were numerically correct but slower than
+cuBLAS fp32 (0.09-0.60x), and the int8 `tl.dot` did not compile on Triton
+3.8/sm_75. The hardware path exists (cuBLAS fp16 is 2x fp32 on the DRAM-bound
+`lm_head`), but capturing it needs CUTLASS-level kernel engineering or an
+Ampere+ GPU. Details and raw JSON:
+[`bench/external/gpu-experiments.md`](../bench/external/gpu-experiments.md).
 
 ## External baseline: llama.cpp on the same box
 
@@ -519,38 +466,20 @@ write-up and raw data:
 
 ## What this does not do
 
-Stated plainly, because a reviewer will find out anyway:
-
-* **No quantized runtime.** A weight-only int8 *reference* now exists and its
-  accuracy budget is measured (0.23% CE), but it is not an engine mode: on CPU the
-  dequantized weights run the same fp32 GEMM, so decode does not speed up. Getting
-  the 4x memory win needs a GPU W8A16/INT8 kernel.
-* **No SIMD kernels.** Everything goes through NumPy/OpenBLAS. A hand-written AVX2
-  GEMV for the decode path would plausibly double throughput. This is the main
-  reason llama.cpp is 2.3–3.4x faster (with quantization + SIMD together).
-* **No GPU path, and three kernel attempts are negative results.** W8A16 (fp32
-  FMA and fp16 tensor cores) and W8A8 (int8 `tl.dot`) were all tried on a T4:
-  correctness passed where it compiled, but throughput stayed 0.09–0.60x cuBLAS
-  fp32. No GPU speed claim is made; see the quantization section and
-  `bench/external/w8a16_*_result.md`.
-* **Overload handling is in-process.** Admission sheds with 429 + a fixed
-  `Retry-After` (depth and estimated-wait bounds), post-admission capacity
-  failures return 503, and per-client rate limiting is opt-in, in-memory and
-  IP-keyed. A real deployment still wants a gateway with identity/quota, and the
-  streaming path reports post-admission failures as an error frame because its
-  response status is already sent.
-* **Long-context decode is slow by construction.** The block-table gather and
-  chunked softmax are O(context) per layer on CPU: ~232 ms/token at 8k context
-  versus ~27.5 ms at short context.
-* **Benchmarks are in-process by default.** The HTTP numbers above bound the
-  server overhead; the sweep itself has no HTTP, tokenizer, or detokenizer in the
-  loop.
-* **The external baseline covers HTTP concurrency 1–8 and two cold prompt lengths,
-  but not mixed-length continuous batching** or models larger than 135M, and it is
-  one model on one hybrid laptop CPU. Each engine runs at its own tuned settings.
-* **No continuous-batching benchmark against a reference implementation.** The
-  serial-vs-batched comparison is against this engine with `max_num_seqs=1`, which
-  isolates batching from implementation quality.
+* **No quantized runtime.** int8 is a measured reference, not an engine mode; on
+  CPU the dequantized weights run the same fp32 GEMM. The 4x memory win needs a
+  GPU kernel.
+* **No SIMD kernels.** Everything goes through NumPy/OpenBLAS; a hand-written AVX2
+  GEMV would plausibly double decode throughput. This (with quantized matmuls) is
+  why llama.cpp is 2.3-3.4x faster.
+* **No GPU path.** Three W8A16/W8A8 attempts on a T4 were correct where they
+  compiled but stayed 0.09-0.60x cuBLAS fp32; see
+  `bench/external/gpu-experiments.md`.
+* **Overload handling is in-process** (429 shedding, retryable 503, opt-in
+  IP-keyed rate limiting); no gateway, identity or quota.
+* **Long-context decode is O(context) per layer on CPU** (~232 ms/token at 8k).
+* **The external baseline does not cover mixed-length continuous batching** or
+  models larger than 135M, and both engines run their own tuned settings.
 
 ## Reproducing
 
