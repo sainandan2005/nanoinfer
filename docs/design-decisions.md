@@ -449,7 +449,12 @@ kernel. Do **not** expose it as an engine mode.
   (Triton 3.8 cannot compile the int8 `tl.dot` on sm_75, so there is no W8A8 result
   either) — `bench/external/w8a16_v2_triton_result.md`. The remaining hardware path
   is fp16 tensor cores (int8 weights dequantized to fp16 inside the kernel), which
-  is proposed rather than measured. Raw CPU CSV in `bench/results/quantization.csv`.
+  is proposed rather than measured. A third attempt did measure the fp16-tensor-core
+  variant on a Kaggle T4: correct (15/15) but still 0.09–0.60x cuBLAS fp32 and
+  0.13–0.24x cuBLAS fp16 (`bench/external/w8a16_v3_triton_result.md`). The naive
+  Triton route is therefore closed: the hardware headroom is real (cuBLAS fp16 is
+  2x fp32 on `lm_head`), but capturing it needs CUTLASS/fused-kernel engineering,
+  not a one-screen tiled GEMM. Raw CPU CSV in `bench/results/quantization.csv`.
 * **Cost:** the module is not a production quantizer — no per-group scales, no
   activation quantization, no calibration, no outlier handling (LLM.int8-style).
   It is deliberately the simplest scheme that can be measured.

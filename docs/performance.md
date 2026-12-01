@@ -429,7 +429,18 @@ tensor cores, which **failed to compile** under Triton 3.8 on sm_75
 (`PassManager::run failed`), so W8A8 has no result to report. The one remaining
 hardware path is fp16 tensor cores (int8 weights dequantized to fp16 in-kernel);
 it is proposed, not measured. See
-[`bench/external/w8a16_v2_triton_result.md`](../bench/external/w8a16_v2_triton_result.md)..
+[`bench/external/w8a16_v2_triton_result.md`](../bench/external/w8a16_v2_triton_result.md).
+
+A third attempt did measure the fp16-tensor-core variant on a Kaggle T4 (Triton
+3.6.0, torch 2.11): int8 weights dequantized to fp16 in-kernel, fp16 activations,
+fp32 accumulate. It is correct (15/15, fp16-vs-fp32 error 0.8–1.7%) but still
+0.09–0.60x cuBLAS fp32 and 0.13–0.24x cuBLAS fp16. The useful number is the
+ceiling: cuBLAS fp16 on fp16 weights is 0.24 ms vs fp32's 0.46 ms on `lm_head`, so
+Turing's tensor cores are a real 2x path — the naive Triton kernel simply reaches
+~20 GB/s where a mature kernel reaches the memory system. Conclusion: the
+naive-kernel route is closed; a competitive W8A16 path needs CUTLASS/fused-kernel
+work or an Ampere+ GPU where TF32/INT8 have compiler support
+([v3 result](../bench/external/w8a16_v3_triton_result.md)).
 
 ## External baseline: llama.cpp on the same box
 
@@ -517,10 +528,11 @@ Stated plainly, because a reviewer will find out anyway:
 * **No SIMD kernels.** Everything goes through NumPy/OpenBLAS. A hand-written AVX2
   GEMV for the decode path would plausibly double throughput. This is the main
   reason llama.cpp is 2.3–3.4x faster (with quantization + SIMD together).
-* **No GPU path, and the GPU kernel attempt is a negative result.** A W8A16
-  Triton kernel was run on a T4: correctness passed, weights are 3.97x smaller, but
-  it is 1.7–9x slower than cuBLAS fp32. No GPU speed claim is made; see the
-  quantization section and `bench/external/w8a16_triton_result.md`.
+* **No GPU path, and three kernel attempts are negative results.** W8A16 (fp32
+  FMA and fp16 tensor cores) and W8A8 (int8 `tl.dot`) were all tried on a T4:
+  correctness passed where it compiled, but throughput stayed 0.09–0.60x cuBLAS
+  fp32. No GPU speed claim is made; see the quantization section and
+  `bench/external/w8a16_*_result.md`.
 * **Overload handling is in-process.** Admission sheds with 429 + a fixed
   `Retry-After` (depth and estimated-wait bounds), post-admission capacity
   failures return 503, and per-client rate limiting is opt-in, in-memory and

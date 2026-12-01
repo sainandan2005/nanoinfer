@@ -1,0 +1,329 @@
+{
+  "measurement": "w8a16_fp16_tensorcore_decode_gemm",
+  "schema": 3,
+  "generated_utc": "2026-12-01T09:49:53Z",
+  "model": {
+    "repo_id": "HuggingFaceTB/SmolLM2-135M-Instruct",
+    "weights": "int8 in memory (per-output-channel symmetric), dequantized to fp16 in the kernel",
+    "activations": "fp32 cast to fp16 in the kernel",
+    "tensors": {
+      "layers.0.ffn.gate.weight": "model.layers.0.mlp.gate_proj.weight",
+      "layers.0.ffn.up.weight": "model.layers.0.mlp.up_proj.weight",
+      "lm_head.weight": "model.embed_tokens.weight"
+    },
+    "synthetic_weights": false
+  },
+  "environment": {
+    "timestamp_utc": "2026-12-01T09:49:53Z",
+    "python": "3.13.16",
+    "platform": "Linux-6.18.55+-x86_64-with-glibc2.39",
+    "numpy": "2.1.3",
+    "torch": "2.11.0+cu130",
+    "torch_cuda_build": "13.0",
+    "cudnn": "92700",
+    "triton": "3.6.0",
+    "nvidia_driver": "580.178.04",
+    "gpu_name": "Tesla T4",
+    "gpu_compute_capability": "7.5",
+    "gpu_total_memory_mib": 14912,
+    "gpu_sms": 40,
+    "cpu_count": 4,
+    "fp32_matmul_allow_tf32": false
+  },
+  "timing": {
+    "warmup_launches": 10,
+    "launches_per_trial": 20,
+    "trials": 7,
+    "statistic": "median of per-trial means",
+    "sync": "torch.cuda.synchronize() once per trial"
+  },
+  "experiment": {
+    "status": "ok",
+    "kernel": {
+      "block_m": 16,
+      "block_n": 128,
+      "block_k": 64,
+      "num_warps": 8,
+      "num_stages": 3,
+      "dot": "fp16 x fp16 -> fp32 (tensor cores)",
+      "weights": "int8 in memory, dequantized to fp16 in-kernel",
+      "activations": "fp32 cast to fp16 in-kernel"
+    },
+    "correctness": {
+      "rtol": 0.002,
+      "atol": 0.001,
+      "checks": 15,
+      "max_abs_error": 0.00777435302734375,
+      "all_passed": true
+    },
+    "accuracy_vs_fp32": {
+      "max_relative_frobenius": 0.017083,
+      "per_row": [
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "rows": 1,
+          "fp16_vs_fp32_relative_frobenius": 0.008061
+        },
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "rows": 2,
+          "fp16_vs_fp32_relative_frobenius": 0.008376
+        },
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "rows": 4,
+          "fp16_vs_fp32_relative_frobenius": 0.008444
+        },
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "rows": 8,
+          "fp16_vs_fp32_relative_frobenius": 0.008146
+        },
+        {
+          "tensor": "layers.0.ffn.gate.weight",
+          "rows": 16,
+          "fp16_vs_fp32_relative_frobenius": 0.007946
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "rows": 1,
+          "fp16_vs_fp32_relative_frobenius": 0.007924
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "rows": 2,
+          "fp16_vs_fp32_relative_frobenius": 0.0078
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "rows": 4,
+          "fp16_vs_fp32_relative_frobenius": 0.007965
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "rows": 8,
+          "fp16_vs_fp32_relative_frobenius": 0.008139
+        },
+        {
+          "tensor": "layers.0.ffn.up.weight",
+          "rows": 16,
+          "fp16_vs_fp32_relative_frobenius": 0.008019
+        },
+        {
+          "tensor": "lm_head.weight",
+          "rows": 1,
+          "fp16_vs_fp32_relative_frobenius": 0.017083
+        },
+        {
+          "tensor": "lm_head.weight",
+          "rows": 2,
+          "fp16_vs_fp32_relative_frobenius": 0.01316
+        },
+        {
+          "tensor": "lm_head.weight",
+          "rows": 4,
+          "fp16_vs_fp32_relative_frobenius": 0.013627
+        },
+        {
+          "tensor": "lm_head.weight",
+          "rows": 8,
+          "fp16_vs_fp32_relative_frobenius": 0.009712
+        },
+        {
+          "tensor": "lm_head.weight",
+          "rows": 16,
+          "fp16_vs_fp32_relative_frobenius": 0.012506
+        }
+      ]
+    },
+    "rows": [
+      {
+        "tensor": "layers.0.ffn.gate.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 1,
+        "fp32_ms": 0.01919,
+        "kernel_ms": 0.20378,
+        "cublas_fp16_ms": 0.03278,
+        "speedup_vs_fp32": 0.094,
+        "speedup_vs_cublas_fp16": 0.161,
+        "int8_weight_gbps": 4.4
+      },
+      {
+        "tensor": "layers.0.ffn.gate.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 2,
+        "fp32_ms": 0.02341,
+        "kernel_ms": 0.20414,
+        "cublas_fp16_ms": 0.03432,
+        "speedup_vs_fp32": 0.115,
+        "speedup_vs_cublas_fp16": 0.168,
+        "int8_weight_gbps": 4.4
+      },
+      {
+        "tensor": "layers.0.ffn.gate.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 4,
+        "fp32_ms": 0.03424,
+        "kernel_ms": 0.20323,
+        "cublas_fp16_ms": 0.03321,
+        "speedup_vs_fp32": 0.168,
+        "speedup_vs_cublas_fp16": 0.163,
+        "int8_weight_gbps": 4.4
+      },
+      {
+        "tensor": "layers.0.ffn.gate.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 8,
+        "fp32_ms": 0.05047,
+        "kernel_ms": 0.20404,
+        "cublas_fp16_ms": 0.03383,
+        "speedup_vs_fp32": 0.247,
+        "speedup_vs_cublas_fp16": 0.166,
+        "int8_weight_gbps": 4.4
+      },
+      {
+        "tensor": "layers.0.ffn.gate.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 16,
+        "fp32_ms": 0.05309,
+        "kernel_ms": 0.1864,
+        "cublas_fp16_ms": 0.03415,
+        "speedup_vs_fp32": 0.285,
+        "speedup_vs_cublas_fp16": 0.183,
+        "int8_weight_gbps": 4.8
+      },
+      {
+        "tensor": "layers.0.ffn.up.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 1,
+        "fp32_ms": 0.01783,
+        "kernel_ms": 0.18514,
+        "cublas_fp16_ms": 0.03318,
+        "speedup_vs_fp32": 0.096,
+        "speedup_vs_cublas_fp16": 0.179,
+        "int8_weight_gbps": 4.8
+      },
+      {
+        "tensor": "layers.0.ffn.up.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 2,
+        "fp32_ms": 0.0211,
+        "kernel_ms": 0.18464,
+        "cublas_fp16_ms": 0.03377,
+        "speedup_vs_fp32": 0.114,
+        "speedup_vs_cublas_fp16": 0.183,
+        "int8_weight_gbps": 4.8
+      },
+      {
+        "tensor": "layers.0.ffn.up.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 4,
+        "fp32_ms": 0.03201,
+        "kernel_ms": 0.14334,
+        "cublas_fp16_ms": 0.03375,
+        "speedup_vs_fp32": 0.223,
+        "speedup_vs_cublas_fp16": 0.235,
+        "int8_weight_gbps": 6.2
+      },
+      {
+        "tensor": "layers.0.ffn.up.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 8,
+        "fp32_ms": 0.03618,
+        "kernel_ms": 0.14354,
+        "cublas_fp16_ms": 0.03396,
+        "speedup_vs_fp32": 0.252,
+        "speedup_vs_cublas_fp16": 0.237,
+        "int8_weight_gbps": 6.2
+      },
+      {
+        "tensor": "layers.0.ffn.up.weight",
+        "in_features": 576,
+        "out_features": 1536,
+        "rows": 16,
+        "fp32_ms": 0.04231,
+        "kernel_ms": 0.14422,
+        "cublas_fp16_ms": 0.03369,
+        "speedup_vs_fp32": 0.293,
+        "speedup_vs_cublas_fp16": 0.234,
+        "int8_weight_gbps": 6.2
+      },
+      {
+        "tensor": "lm_head.weight",
+        "in_features": 576,
+        "out_features": 49152,
+        "rows": 1,
+        "fp32_ms": 0.45803,
+        "kernel_ms": 1.85932,
+        "cublas_fp16_ms": 0.24145,
+        "speedup_vs_fp32": 0.246,
+        "speedup_vs_cublas_fp16": 0.13,
+        "int8_weight_gbps": 15.3
+      },
+      {
+        "tensor": "lm_head.weight",
+        "in_features": 576,
+        "out_features": 49152,
+        "rows": 2,
+        "fp32_ms": 0.46535,
+        "kernel_ms": 1.36715,
+        "cublas_fp16_ms": 0.2814,
+        "speedup_vs_fp32": 0.34,
+        "speedup_vs_cublas_fp16": 0.206,
+        "int8_weight_gbps": 20.9
+      },
+      {
+        "tensor": "lm_head.weight",
+        "in_features": 576,
+        "out_features": 49152,
+        "rows": 4,
+        "fp32_ms": 0.7985,
+        "kernel_ms": 1.3795,
+        "cublas_fp16_ms": 0.28536,
+        "speedup_vs_fp32": 0.579,
+        "speedup_vs_cublas_fp16": 0.207,
+        "int8_weight_gbps": 20.7
+      },
+      {
+        "tensor": "lm_head.weight",
+        "in_features": 576,
+        "out_features": 49152,
+        "rows": 8,
+        "fp32_ms": 0.83699,
+        "kernel_ms": 1.40457,
+        "cublas_fp16_ms": 0.29293,
+        "speedup_vs_fp32": 0.596,
+        "speedup_vs_cublas_fp16": 0.209,
+        "int8_weight_gbps": 20.3
+      },
+      {
+        "tensor": "lm_head.weight",
+        "in_features": 576,
+        "out_features": 49152,
+        "rows": 16,
+        "fp32_ms": 0.70396,
+        "kernel_ms": 1.42292,
+        "cublas_fp16_ms": 0.30227,
+        "speedup_vs_fp32": 0.495,
+        "speedup_vs_cublas_fp16": 0.212,
+        "int8_weight_gbps": 20.0
+      }
+    ]
+  },
+  "notes": [
+    "kernel-only timings; no engine integration and no activation-quantization pass",
+    "fp32 cuBLAS baseline uses the original fp32 weights; cublas_fp16 uses fp16-dequantized weights (2 bytes/weight) as a hardware ceiling",
+    "the W8A16 kernel stores int8 weights (1 byte/weight + scale) and dequantizes to fp16 in-kernel",
+    "row tiles pad to BLOCK_M=16, so rows=1..8 leave lanes idle",
+    "RESULT: correct (15/15) but slower than both baselines: 0.09-0.60x vs cuBLAS fp32, 0.13-0.24x vs cuBLAS fp16 on fp16 weights; fp16 accuracy cost vs fp32 is 0.8-1.7% relative Frobenius"
+  ]
+}

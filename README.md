@@ -293,11 +293,15 @@ general rather than one hardcoded checkpoint.
   saving is currently lost to kernel inefficiency; no W8A16 speed claim is made.
   A second iteration also failed: wider/coalesced W8A16 tiles stayed at
   0.10–0.60x (~20.5 GB/s), and the W8A8 kernel intended to use Turing's INT8 tensor
-  cores does not compile under Triton 3.8 on sm_75. Next candidate is an
-  fp16-tensor-core kernel (int8 weights dequantized to fp16) — both failures are
-  documented with raw data and the exact compile error
+  cores does not compile under Triton 3.8 on sm_75. A third attempt used
+  Turing's fp16 tensor cores (int8 weights dequantized to fp16 in-kernel): correct
+  (15/15) but still 0.09–0.60x cuBLAS fp32 and 0.13–0.24x cuBLAS fp16 — the
+  hardware path is real (cuBLAS fp16 is 2x fp32 on `lm_head`) but a naive Triton
+  kernel cannot reach it. The naive-Kernel route is closed; what remains is
+  CUTLASS/fused-kernel engineering or an Ampere+ GPU
   ([v1](bench/external/w8a16_triton_result.md),
-  [v2](bench/external/w8a16_v2_triton_result.md)).
+  [v2](bench/external/w8a16_v2_triton_result.md),
+  [v3](bench/external/w8a16_v3_triton_result.md)).
 * **Long-context decode is slow by construction.** The block-table gather and
   chunked softmax are O(context) per layer on CPU: ~232 ms/token at 8k context
   versus ~24 ms at short context. The memory story is good; the latency story is
@@ -331,9 +335,14 @@ general rather than one hardcoded checkpoint.
    ([result](bench/external/w8a16_triton_result.md)). Both fixes were then tried:
    wider/coalesced W8A16 tiles did not help (0.10–0.60x, ~20.5 GB/s) and the W8A8
    INT8-tensor-core kernel does not compile on Triton 3.8/sm_75
-   ([v2 result](bench/external/w8a16_v2_triton_result.md)). The next candidate with a
-   real chance on a T4 is an fp16-tensor-core kernel: int8 weights dequantized to
-   fp16 in-kernel, fp16 activations, fp32 accumulate.
+   ([v2 result](bench/external/w8a16_v2_triton_result.md)). An fp16-tensor-core
+   variant (int8 weights dequantized to fp16 in-kernel, fp16 activations, fp32
+   accumulate) was tried too
+   (`notebooks/w8a16_triton_v3_t4.ipynb`, run on a Kaggle T4): correct 15/15 but
+   0.09–0.60x cuBLAS fp32 and 0.13–0.24x cuBLAS fp16. The naive-Triton route is now
+   closed as a measured negative result. Capturing the real hardware headroom
+   (cuBLAS fp16 is 2x fp32 on `lm_head`) needs CUTLASS/fused-kernel engineering or
+   an Ampere+ GPU ([v3 result](bench/external/w8a16_v3_triton_result.md)).
 2. **Torch/CUDA backend** behind the same scheduler, paged KV and API — then the
    same benchmarks with GPU numbers, and a nanoinfer-vs-PyTorch comparison.
 3. **Speculative decoding** (draft model + rejection sampling), which the
@@ -367,7 +376,7 @@ nanoinfer/
 │   ├── results-qwen/       # committed CSV (Qwen2.5-0.5B)
 │   └── plots/              # committed SVG
 ├── examples/               # chat CLI, HTTP load test, curl recipes
-├── notebooks/              # Colab CPU demo + W8A16 T4 result + W8A16/W8A8 v2 experiment
+├── notebooks/              # Colab CPU demo + W8A16 T4 results + W8A8/fp16 experiments
 ├── docs/                   # architecture, ADRs, performance, postmortem, history
 ├── deploy/                 # Prometheus alert rules for the serving metrics
 └── tests/                  # 284 tests (one real-checkpoint)

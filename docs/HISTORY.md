@@ -160,10 +160,21 @@ coalescing hints, 8 warps) stayed at 0.10–0.60x (achieved bandwidth ~20.5 GB/s
 `lm_head`, so the gap is the kernel formulation, not tile sizes), and the W8A8
 kernel that was meant to use Turing's INT8 tensor cores **failed to compile** on
 Triton 3.8/sm_75 (`PassManager::run failed`), so it has no correctness or timing
-data. Neither is a speed claim; the next candidate is an fp16-tensor-core kernel
+data. Neither is a speed claim; the next candidate was an fp16-tensor-core kernel
 (int8 weights dequantized to fp16 in-kernel, fp16 activations, fp32 accumulate).
 Both results are committed: `bench/external/w8a16_v2_triton.json` and
 `w8a16_v2_triton_result.md`.
+
+A third notebook, `notebooks/w8a16_triton_v3_t4.ipynb`, tried the remaining Turing
+hardware path: int8 weights dequantized to **fp16 in the kernel**, fp16
+activations, fp32 accumulation (fp16 tensor cores), with cuBLAS fp16 as the
+hardware ceiling and the fp16 accuracy cost measured against fp32. It is correct
+(15/15; fp16-vs-fp32 error 0.8–1.7%) but still slower: 0.09–0.60x cuBLAS fp32 and
+0.13–0.24x cuBLAS fp16. The informative part is the ceiling: cuBLAS fp16 on fp16
+weights runs 0.24 ms vs fp32's 0.46 ms on `lm_head`, so the hardware path is real
+and the naive Triton kernel is what is missing. The naive-kernel route is closed;
+a competitive path needs CUTLASS/fused-kernel engineering or an Ampere+ GPU. Raw
+result: `bench/external/w8a16_v3_triton.json`.
 
 ## 7. What is still open
 
